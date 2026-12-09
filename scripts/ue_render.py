@@ -1,0 +1,313 @@
+# -*- coding: utf-8 -*-
+"""外部驱动：让运行中的编辑器渲染 AS 任务
+
+用法：
+    python ue_render.py --job <job.json> --out <dir> [--width 1920 --height 1080]
+                        [--frames 0] [--auto-fit]
+
+流程：
+    1. 可选：先用低分辨率试拍 1 帧，用 ffmpeg cropdetect 检测内容是否出框，
+       自动放大相机距离（最多 4 轮），得到安全的 margin
+    2. 正式逐帧渲染，进度来自 runtime/ipc/status.json
+
+只写 runtime/ipc 与 runtime/temp，不碰公司工程文件、不保存关卡。
+"""
+import argparse
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+IPC = os.path.join(ROOT, "runtime", "ipc")
+CMD_FILE = os.path.join(IPC, "command.json")
+STATUS_FILE = os.path.join(IPC, "status.json")
+DONE_FILE = os.path.join(IPC, "done.json")
+ENTRY = os.path.join(ROOT, "src", "adapters", "ue426", "render_jobs.py")
+REMOTE = os.path.join(ROOT, "scripts", "ue_remote.py")
+
+
+def write_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(obj, fh, ensure_ascii=False, indent=2)
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+def ffmpeg_exe():
+    cfg = read_json(os.path.join(ROOT, "config", "settings.local.json")) or {}
+    exe = (cfg.get("ffmpeg") or {}).get("ffmpeg_exe") or ""
+    if exe and os.path.isfile(exe):
+        return exe
+    return "ffmpeg"
+
+
+def detect_bbox(png, ff):
+    """用 cropdetect 找非黑内容框，返回 (w,h,x,y) 或 None"""
+    cmd = [ff, "-hide_banner", "-v", "info", "-i", png,
+           "-vf", "cropdetect=limit=12:round=2:skip=0",
+           "-f", "null", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True)
+        txt = (r.stderr or b"").decode("utf-8", "replace")
+        hits = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", txt)
+        if hits:
+            return tuple(int(x) for x in hits[-1])
+    except Exception:
+        pass
+    return None
+
+
+def trim_png(path):
+    """UE 导出的 PNG 在 IEND 之后会多写一段垃圾数据（实测约 17 KB），
+    ffmpeg 会因此报 Invalid PNG signature。这里按 chunk 精确截断。"""
+    try:
+        data = open(path, "rb").read()
+        i, end = 8, None
+        while i + 8 <= len(data):
+            ln = struct.unpack(">I", data[i:i + 4])[0]
+            if data[i + 4:i + 8] == b"IEND":
+                end = i + 12 + ln
+                break
+            i += 12 + ln
+        if end and end < len(data):
+            with open(path, "wb") as fh:
+                fh.write(data[:end])
+            return len(data) - end
+    except Exception:
+        pass
+    return 0
+
+
+def frame_psnr(a, b, ff):
+    """两帧 PSNR。>45dB 基本可视为同一张图（无运动）"""
+    cmd = [ff, "-hide_banner", "-v", "info", "-i", a, "-i", b,
+           "-lavfi", "psnr", "-f", "null", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True)
+        txt = (r.stderr or b"").decode("utf-8", "replace")
+        m = re.findall(r"average:(inf|[\d.]+)", txt)
+        if m:
+            v = m[-1]
+            return 99.0 if v == "inf" else float(v)
+    except Exception:
+        pass
+    return None
+
+
+def motion_check(frames, ff):
+    """抽样比对帧间差异，判断视频是否真的有动作"""
+    paths = [f["path"] for f in frames if os.path.isfile(f.get("path", ""))]
+    if len(paths) < 3:
+        return None
+    idx = sorted(set([0, len(paths) // 4, len(paths) // 2,
+                      3 * len(paths) // 4, len(paths) - 1]))
+    vals = []
+    for i in idx[1:]:
+        v = frame_psnr(paths[idx[0]], paths[i], ff)
+        if v is not None:
+            vals.append((i, v))
+    if not vals:
+        return None
+    worst = max(v for _, v in vals)
+    return {"samples": len(vals), "worst_psnr": round(worst, 2),
+            "moving": worst < 45.0}
+
+
+def run_pass(cmd, timeout, label):
+    for p in (DONE_FILE, STATUS_FILE):
+        if os.path.isfile(p):
+            os.remove(p)
+    write_json(CMD_FILE, cmd)
+
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    r = subprocess.run([sys.executable, REMOTE, "--file", ENTRY.replace("\\", "/")],
+                       capture_output=True, env=env)
+    out = (r.stdout or b"").decode("utf-8", "replace")
+    if "成功: True" not in out and "成功: True" not in (r.stdout or b"").decode("mbcs", "replace"):
+        print("!! 注入失败：")
+        print(out[-1200:])
+        return None
+    if label:
+        print("  [%s] 已注入，渲染中..." % label)
+
+    t0 = time.time()
+    last = None
+    while True:
+        if os.path.isfile(DONE_FILE):
+            break
+        st = read_json(STATUS_FILE) or {}
+        key = (st.get("phase"), st.get("task_index"), st.get("frame"))
+        if st and key != last and label:
+            last = key
+            print("    %5.1fs %-8s 任务 %s/%s %s 帧 %s/%s"
+                  % (time.time() - t0, st.get("phase", "?"),
+                     (st.get("task_index") or 0) + 1, st.get("task_count", 0),
+                     (st.get("task_name") or "")[:24],
+                     st.get("frame", 0), st.get("frame_count", 0)))
+        if st.get("error"):
+            break
+        if time.time() - t0 > timeout:
+            print("  !! 超时 %.0fs" % timeout)
+            return None
+        time.sleep(0.8)
+    done = read_json(DONE_FILE) or {}
+    for f in (done.get("frames") or []):
+        p = f.get("path")
+        if p and os.path.isfile(p):
+            n = trim_png(p)
+            if n and f.get("bytes"):
+                f["bytes"] = os.path.getsize(p)
+    return done
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--job", default=os.path.join(ROOT, "runtime", "jobs", "latest.json"))
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--width", type=int, default=1920)
+    ap.add_argument("--height", type=int, default=1080)
+    ap.add_argument("--fps", type=float, default=60.0)
+    ap.add_argument("--frames", type=int, default=0, help="每任务最多帧数，0=全部")
+    ap.add_argument("--task-limit", type=int, default=0)
+    ap.add_argument("--material", default="asset", choices=["asset", "default"])
+    ap.add_argument("--warmup", type=int, default=60)
+    ap.add_argument("--fov", type=float, default=45.0)
+    ap.add_argument("--az", type=float, default=-30.0,
+                    help="方位角（度），0=从 -X 正面看；-30 接近 AS 预览视口的 3/4 侧前视角")
+    ap.add_argument("--el", type=float, default=8.0, help="仰角（度）")
+    ap.add_argument("--margin", type=float, default=1.4,
+                    help="构图留白倍率，越大画面越远")
+    ap.add_argument("--follow-camera", dest="follow_camera", action="store_true",
+                    default=False, help="逐帧跟随角色（默认固定机位）")
+    ap.add_argument("--raw-motion", dest="lock_actor", action="store_false", default=True,
+                    help="保留根位移（角色会在固定画面里跑动），默认把角色锁在原地")
+    ap.add_argument("--light-scale", type=float, default=1.0,
+                    help="灯光强度倍率，画面过曝时调小")
+    ap.add_argument("--auto-fit", dest="auto_fit", action="store_true", default=False)
+    ap.add_argument("--no-auto-fit", dest="auto_fit", action="store_false")
+    ap.add_argument("--timeout", type=float, default=1800.0)
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args()
+
+    if not os.path.isfile(a.job):
+        print("!! 任务文件不存在: %s" % a.job)
+        return 2
+    payload = read_json(a.job) or {}
+    tasks = [t for t in payload.get("tasks", []) if t.get("status") == "ready" and t.get("mesh")]
+    if not tasks:
+        print("!! 任务清单里没有可渲染的任务（需要 status=ready 且有 mesh）")
+        return 2
+    limit = a.task_limit if a.task_limit > 0 else len(tasks)
+    tasks = tasks[:limit]
+
+    print("=== 本次渲染 ===")
+    for i, t in enumerate(tasks, 1):
+        print("  %02d  %-42s  %.3fs  mesh=%s"
+              % (i, t["as_name"], t.get("duration_sec") or 0.0, t["mesh"].split(".")[-1]))
+    print("  分辨率 %dx%d @ %g fps  材质=%s  预热=%d tick"
+          % (a.width, a.height, a.fps, a.material, a.warmup))
+
+    out_dir = a.out.replace("\\", "/")
+    base = {
+        "job_file": a.job.replace("\\", "/"),
+        "out_dir": out_dir,
+        "width": a.width,
+        "height": a.height,
+        "fps": a.fps,
+        "max_frames": a.frames,
+        "task_limit": a.task_limit,
+        "material_mode": a.material,
+        "warmup_ticks": a.warmup,
+        "fov": a.fov,
+        "azimuth_deg": a.az,
+        "elevation_deg": a.el,
+        "margin": a.margin,
+        "auto_frame": a.follow_camera,
+        "lock_actor": a.lock_actor,
+        "light_scale": a.light_scale,
+    }
+    if a.dry_run:
+        print("\n[dry-run] command.json:")
+        print(json.dumps(base, ensure_ascii=False, indent=2))
+        return 0
+
+    margin = a.margin
+    if a.auto_fit:
+        ff = ffmpeg_exe()
+        pw, ph = min(a.width, 480), min(a.height, 270)
+        target = 0.85
+        for i in range(3):
+            probe = dict(base)
+            # 必须整段采样：只看第 0 帧会被"角色最小的那一拍"骗到，
+            # margin 被压小之后，中等幅度的姿势就贴边裁切了。
+            probe.update({"out_dir": os.path.join(out_dir, "_autofit").replace("\\", "/"),
+                          "width": pw, "height": ph, "max_frames": 0,
+                          "task_limit": 1, "margin": margin,
+                          "warmup_ticks": min(a.warmup, 25)})
+            done = run_pass(probe, min(a.timeout, 600), None)
+            frames = (done or {}).get("frames") or []
+            if not frames:
+                print("  !! 自动构图失败，用当前 margin=%.2f 继续" % margin)
+                break
+            step = max(1, len(frames) // 8)
+            sample = frames[::step][:8]
+            ratios, cut = [], False
+            for f in sample:
+                bbox = detect_bbox(f["path"], ff)
+                if not bbox:
+                    continue
+                cw, ch = bbox[0], bbox[1]
+                if cw >= pw - 2 or ch >= ph - 2:
+                    cut = True
+                ratios.append(max(cw / float(pw), ch / float(ph)))
+            if not ratios:
+                print("  · 无法检测内容框，用 margin=%.2f" % margin)
+                break
+            r = max(ratios)
+            print("  · 构图 %d/3: 抽样 %d 帧，最大占比 %.2f（目标 %.2f）margin=%.2f%s"
+                  % (i + 1, len(sample), r, target, margin, "  出框" if cut else ""))
+            if not cut and abs(r - target) < 0.06:
+                break
+            margin = max(1.1, min(8.0, margin * r / target))
+        print("  -> 最终 margin=%.2f" % margin)
+
+    base["margin"] = margin
+    done = run_pass(base, a.timeout, "render") or {}
+    frames = done.get("frames") or []
+    print("\n=== 结束 ===")
+    print("  阶段: %s   耗时: %ss   帧数: %d"
+          % (done.get("phase"), done.get("elapsed"), len(frames)))
+    if done.get("error"):
+        print("  错误: %s" % done["error"][:500])
+    missing = [f for f in frames if not os.path.isfile(f.get("path", ""))]
+    print("  缺失帧: %d   总大小: %.1f MB"
+          % (len(missing), sum(f.get("bytes") or 0 for f in frames) / 1024.0 / 1024.0))
+    if frames:
+        print("  首帧: %s" % frames[0]["path"])
+        print("  末帧: %s" % frames[-1]["path"])
+        chk = motion_check(frames, ffmpeg_exe())
+        if chk:
+            if chk["moving"]:
+                print("  动作检测: 通过（帧间 PSNR 最大 %.1f dB，画面在变化）"
+                      % chk["worst_psnr"])
+            else:
+                print("  动作检测: 失败！抽样帧间 PSNR 最高 %.1f dB，画面几乎静止"
+                      % chk["worst_psnr"])
+                print("            检查编辑器日志里 pause_anims / update_animation_in_editor")
+    return 0 if (frames and not done.get("error") and not missing) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

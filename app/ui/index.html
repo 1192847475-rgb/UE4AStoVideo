@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AS 批量渲染</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#ffffff; --line:#e5e7eb; --text:#1f2328; --muted:#6b7280;
+  --accent:#1668dc; --accent-soft:#eaf1fd; --ok:#12805c; --warn:#b45309;
+  --mono:"Cascadia Mono","Consolas","Courier New",monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+.app{max-width:1000px;margin:0 auto;padding:28px 24px 60px}
+header{display:flex;align-items:flex-end;gap:14px;margin-bottom:22px}
+h1{margin:0;font-size:22px;font-weight:600;letter-spacing:.2px}
+header .sub{color:var(--muted);font-size:12.5px;padding-bottom:3px;flex:1}
+button{font:inherit;border-radius:8px;border:1px solid var(--line);background:#fff;
+  color:var(--text);padding:8px 16px;cursor:pointer;transition:.15s}
+button:hover{border-color:#c9ced6;background:#fafbfc}
+button:active{transform:translateY(1px)}
+button:disabled{opacity:.5;cursor:not-allowed;transform:none}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:500;
+  padding:10px 26px}
+button.primary:hover{background:#1259c3;border-color:#1259c3}
+button.primary:disabled{background:#9dbdf0;border-color:#9dbdf0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:18px 20px;margin-bottom:16px}
+.card h2{margin:0 0 14px;font-size:14px;font-weight:600;color:var(--text)}
+.card h2 .hint{font-weight:400;color:var(--muted);font-size:12px;margin-left:8px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-weight:500;color:var(--muted);font-size:12px;
+  padding:0 10px 8px;border-bottom:1px solid var(--line)}
+td{padding:9px 10px;border-bottom:1px solid #f0f2f4}
+tr:last-child td{border-bottom:none}
+td.name{font-weight:500}
+td.num{font-variant-numeric:tabular-nums;color:#374151}
+.badge{display:inline-block;padding:1px 8px;border-radius:20px;font-size:11.5px;
+  background:#f1f3f5;color:var(--muted);white-space:nowrap}
+.badge.ok{background:#e7f6f0;color:var(--ok)}
+.badge.bad{background:#fdf0e7;color:var(--warn)}
+.note{display:block;margin-top:3px;font-weight:400;font-size:11.5px;color:var(--warn)}
+.empty{color:var(--muted);font-size:13px;padding:14px 2px}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+.chip{border:1px solid var(--line);background:#fff;border-radius:20px;
+  padding:5px 14px;font-size:12.5px;cursor:pointer;color:#4b5563;transition:.15s}
+.chip:hover{border-color:#c9ced6}
+.chip.on{background:var(--accent-soft);border-color:#a9c6f5;color:var(--accent);font-weight:500}
+.fields{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
+.field label{display:flex;align-items:center;gap:5px;font-size:12.5px;
+  color:var(--muted);margin-bottom:5px}
+.field input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;
+  font:inherit;font-variant-numeric:tabular-nums;background:#fff;color:var(--text)}
+.field input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.help{width:15px;height:15px;border-radius:50%;border:1px solid #c9ced6;color:var(--muted);
+  font-size:10.5px;line-height:13px;text-align:center;cursor:help;user-select:none;
+  display:inline-block;flex:none;transition:.15s}
+.help:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.toggles{display:flex;gap:26px;flex-wrap:wrap;padding-top:4px}
+.toggle{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;user-select:none}
+.toggle input{width:16px;height:16px;accent-color:var(--accent);cursor:pointer;margin:0}
+.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.row .grow{flex:1}
+select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;
+  font:inherit;color:var(--text)}
+.log{margin:0;background:#0f1115;color:#d6dae1;border-radius:10px;padding:14px 16px;
+  font-family:var(--mono);font-size:12px;line-height:1.65;height:230px;overflow:auto;
+  white-space:pre-wrap;word-break:break-all}
+.log:empty::before{content:"等待开始…";color:#5b6472}
+.status{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
+.dot{width:7px;height:7px;border-radius:50%;background:#c9ced6;flex:none}
+.dot.run{background:var(--accent);animation:pulse 1.2s infinite}
+.dot.ok{background:var(--ok)}
+.dot.err{background:#d14343}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.outputs{margin-top:12px;font-size:13px}
+.outputs a{color:var(--accent);text-decoration:none;margin-right:14px}
+.outputs a:hover{text-decoration:underline}
+.tip{position:fixed;z-index:99;max-width:280px;background:#1f2328;color:#f3f4f6;
+  padding:9px 12px;border-radius:8px;font-size:12.5px;line-height:1.6;
+  white-space:pre-line;display:none;box-shadow:0 6px 20px rgba(0,0,0,.18);pointer-events:none}
+.foot{color:var(--muted);font-size:12px;text-align:center;margin-top:22px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>AS 批量渲染</h1>
+    <div class="sub">Animation Sequence → MP4 · UE 4.26</div>
+    <button id="btnLoad">读取选中 AS</button>
+  </header>
+
+  <section class="card">
+    <h2>任务<span class="hint" id="taskHint">先在 Content Browser 里 Ctrl 多选 AS，再点右上角读取</span></h2>
+    <table>
+      <thead><tr><th style="width:36px">#</th><th>AS 名称</th><th style="width:80px">时长</th>
+        <th style="width:64px">帧数</th><th style="width:150px">Mesh</th><th style="width:88px">状态</th></tr></thead>
+      <tbody id="taskBody"><tr><td colspan="6" class="empty">还没有读取任务</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>机位<span class="hint">鼠标停在 ? 上看说明</span></h2>
+    <div class="presets" id="presets"></div>
+    <div class="fields">
+      <div class="field">
+        <label>方位角 az <span class="help" data-tip="相机绕角色的水平角度。
+0 = 正对角色
+负值 = 转到角色右手边
+正值 = 转到左手边
+-90 = 纯侧面，±180 = 背面
+默认 -30：3/4 侧前方，接近 UE 预览视口">?</span></label>
+        <input type="number" id="az" value="-30" step="1">
+      </div>
+      <div class="field">
+        <label>仰角 el <span class="help" data-tip="相机抬高的角度。
+0 = 平视
+8 = 轻微俯视（默认）
+35 以上 = 接近从头顶看
+负值 = 仰视">?</span></label>
+        <input type="number" id="el" value="8" step="1">
+      </div>
+      <div class="field">
+        <label>视野角 fov <span class="help" data-tip="镜头视野角，等于换焦距。
+越大越广角：角色更小、近大远小更夸张
+越小越长焦：角色更大、透视更平
+默认 45">?</span></label>
+        <input type="number" id="fov" value="45" step="1" min="10" max="120">
+      </div>
+      <div class="field">
+        <label>留白 margin <span class="help" data-tip="在「刚好装下角色」的距离上再乘的倍数。
+1.0 = 恰好贴边
+1.4 = 四周留 40%（默认）
+想放大角色优先调这个，它不改变透视">?</span></label>
+        <input type="number" id="margin" value="1.4" step="0.05" min="1">
+      </div>
+    </div>
+    <div class="toggles">
+      <label class="toggle"><input type="checkbox" id="follow">
+        跟随视角 <span class="help" data-tip="每帧按角色当前位置重新取景。
+开启后角色大小位置恒定，看起来像原地动；关闭（默认）是固定机位，才看得出位移">?</span></label>
+      <label class="toggle"><input type="checkbox" id="raw">
+        保留位移 <span class="help" data-tip="保留骨骼的根位移。
+关闭（默认）：角色原地表演，等于 UE 预览视口，可以拉近拍
+开启：角色在固定画面里真实跑动，机位会自动退远装下整个行程">?</span></label>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <div class="status"><span class="dot" id="dot"></span><span id="statusText">就绪</span></div>
+      <div class="grow"></div>
+      <label class="toggle" style="color:var(--muted);font-size:12.5px">分辨率
+        <select id="size">
+          <option value="1920x1080">1920 × 1080</option>
+          <option value="1280x720">1280 × 720</option>
+          <option value="960x540">960 × 540</option>
+        </select>
+      </label>
+      <button class="primary" id="btnRender">开始渲染</button>
+      <button id="btnOpen">打开输出目录</button>
+    </div>
+    <div class="outputs" id="outputs"></div>
+  </section>
+
+  <section class="card">
+    <h2>日志</h2>
+    <pre class="log" id="log"></pre>
+  </section>
+
+  <div class="foot">关掉启动服务的命令行窗口即可停止界面</div>
+</div>
+
+<script>
+/* 预设从 config/camera_presets.json 读取，这里只是读取失败时的兜底 */
+let PRESETS = [
+  {id:"default", name:"默认", az:-30, el:8,  fov:45, margin:1.4, raw:false, follow:false,
+   tip:"固定机位 + 角色原地表演，等同于 UE 里双击 AS 打开的预览视口\naz -30 / el 8 / fov 45 / margin 1.4"},
+  {id:"raw",     name:"带位移", az:-30, el:8, fov:45, margin:1.4, raw:true,  follow:false,
+   tip:"保留根位移：角色在固定画面里真实跑动，机位自动退远装下整个行程\n角色会比默认小一圈"},
+  {id:"front",   name:"纯正面", az:0,   el:8,  fov:45, margin:1.4, raw:false, follow:false,
+   tip:"相机正对角色（az 0），适合看左右对称的动作"},
+  {id:"side",    name:"纯侧面", az:-90, el:8,  fov:45, margin:1.4, raw:false, follow:false,
+   tip:"纯侧面视角（az -90），适合看前后摆动、步幅"},
+  {id:"top",     name:"俯视",   az:-30, el:35, fov:45, margin:1.4, raw:false, follow:false,
+   tip:"相机抬高 35 度，接近从头顶看，适合看地面动作和旋转"},
+  {id:"close",   name:"特写",   az:-30, el:8,  fov:32, margin:1.1, raw:false, follow:false,
+   tip:"长焦 + 少留白：角色占满画面，适合看表情和手部细节"},
+  {id:"wide",    name:"广角",   az:-30, el:8,  fov:65, margin:1.3, raw:false, follow:false,
+   tip:"广角：透视更夸张、空间感更强，接近游戏内镜头"}
+];
+const $ = id => document.getElementById(id);
+const els = {az:$("az"), el:$("el"), fov:$("fov"), margin:$("margin"),
+             raw:$("raw"), follow:$("follow")};
+let currentPreset = "default";
+let lastLog = 0, polling = null, tasks = [], currentJob = "";
+
+function showTip(text, anchor){
+  let tip = document.querySelector(".tip");
+  if(!tip){ tip = document.createElement("div"); tip.className = "tip"; document.body.appendChild(tip); }
+  tip.textContent = text;
+  tip.style.display = "block";
+  const r = anchor.getBoundingClientRect();
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  let left = r.left + r.width / 2 - tw / 2;
+  left = Math.max(12, Math.min(left, innerWidth - tw - 12));
+  let top = r.top - th - 10;
+  if(top < 8) top = r.bottom + 10;
+  tip.style.left = left + "px";
+  tip.style.top = top + "px";
+}
+function hideTip(){
+  const tip = document.querySelector(".tip");
+  if(tip) tip.style.display = "none";
+}
+document.addEventListener("mouseover", e => {
+  const h = e.target.closest("[data-tip]");
+  if(h) showTip(h.dataset.tip, h);
+});
+document.addEventListener("mouseout", e => {
+  if(e.target.closest("[data-tip]")) hideTip();
+});
+window.addEventListener("scroll", hideTip, true);
+
+async function loadPresets(){
+  try{
+    const r = await fetch("/api/presets");
+    const d = await r.json();
+    if(d.presets && d.presets.length){
+      PRESETS = d.presets;
+      if(!PRESETS.some(p => p.id === currentPreset)) currentPreset = PRESETS[0].id;
+      renderPresets();
+    }
+  }catch(err){ /* 用内置兜底 */ }
+}
+
+function renderPresets(){
+  const box = $("presets");
+  box.innerHTML = "";
+  PRESETS.forEach(p => {
+    const b = document.createElement("button");
+    b.className = "chip" + (p.id === currentPreset ? " on" : "");
+    b.textContent = p.name || p.label || p.id;
+    b.dataset.tip = p.tip || "";
+    b.onclick = () => applyPreset(p);
+    box.appendChild(b);
+  });
+}
+function applyPreset(p){
+  currentPreset = p.id;
+  els.az.value = p.az; els.el.value = p.el;
+  els.fov.value = p.fov; els.margin.value = p.margin;
+  els.raw.checked = !!p.raw; els.follow.checked = !!p.follow;
+  renderPresets();
+}
+Object.values(els).forEach(el => el.addEventListener("input", () => {
+  currentPreset = "";
+  renderPresets();
+}));
+
+function setStatus(text, kind){
+  $("statusText").textContent = text;
+  $("dot").className = "dot" + (kind ? " " + kind : "");
+}
+
+async function loadSelection(silent){
+  $("btnLoad").disabled = true;
+  if(!silent) $("btnLoad").textContent = "读取中…";
+  $("taskHint").textContent = "正在让 UE 读取 Content Browser 选中项";
+  try{
+    const r = await fetch("/api/selection");
+    const d = await r.json();
+    if(!d.ok){
+      $("taskHint").textContent = silent ? "先在 Content Browser 里 Ctrl 多选 AS，再点右上角读取" : "读取失败";
+      $("taskBody").innerHTML = `<tr><td colspan="6" class="empty">${escapeHtml(d.error)}</td></tr>`;
+      return;
+    }
+    tasks = d.tasks || [];
+    currentJob = d.job || "";
+    renderTasks(tasks);
+    const ready = tasks.filter(t => t.status === "ready" && t.mesh).length;
+    $("taskHint").textContent = `共 ${tasks.length} 个，可渲染 ${ready} 个`;
+  }catch(err){
+    $("taskHint").textContent = silent ? "先在 Content Browser 里 Ctrl 多选 AS，再点右上角读取" : ("读取失败：" + err);
+  }finally{
+    $("btnLoad").disabled = false;
+    $("btnLoad").textContent = "读取选中 AS";
+  }
+}
+function escapeHtml(s){
+  return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+}
+function translateNote(n){
+  if(/no skeletal mesh/i.test(n)) return "找不到骨骼对应的 Mesh";
+  if(/no duration|zero length/i.test(n)) return "动画长度为 0";
+  return n;
+}
+function renderTasks(list){
+  const body = $("taskBody");
+  if(!list.length){
+    body.innerHTML = '<tr><td colspan="6" class="empty">没有读到选中项</td></tr>';
+    return;
+  }
+  body.innerHTML = list.map((t, i) => {
+    const ok = t.status === "ready" && t.mesh;
+    const mesh = (t.mesh || "").split(".").pop().split("/").pop() || "—";
+    const notes = (t.notes || []).map(translateNote).join("；");
+    const label = ok ? "就绪" : (t.status === "no_mesh" ? "无 Mesh" : (t.status || "跳过"));
+    return `<tr>
+      <td class="num">${i + 1}</td>
+      <td class="name">${escapeHtml(t.as_name || "")}${notes ? `<span class="note">${escapeHtml(notes)}</span>` : ""}</td>
+      <td class="num">${(t.duration_sec || 0).toFixed(3)}s</td>
+      <td class="num">${t.frames_at_60 || "—"}</td>
+      <td style="color:var(--muted)">${escapeHtml(mesh)}</td>
+      <td><span class="badge ${ok ? "ok" : "bad"}">${escapeHtml(label)}</span></td>
+    </tr>`;
+  }).join("");
+}
+
+async function startRender(){
+  const ready = tasks.filter(t => t.status === "ready" && t.mesh);
+  if(!tasks.length){ setStatus("先点右上角「读取选中 AS」", "err"); return; }
+  if(!ready.length){ setStatus("选中的动画都缺 Mesh，无法渲染", "err"); return; }
+  if(!currentJob){ setStatus("先点右上角「读取选中 AS」", "err"); return; }
+  const [w, h] = $("size").value.split("x").map(Number);
+  const payload = {
+    job: currentJob,
+    az: Number(els.az.value), el: Number(els.el.value),
+    fov: Number(els.fov.value), margin: Number(els.margin.value),
+    raw: els.raw.checked, follow: els.follow.checked,
+    width: w, height: h
+  };
+  $("btnRender").disabled = true;
+  setStatus("启动中…", "run");
+  const r = await fetch("/api/render", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify(payload)});
+  const d = await r.json();
+  if(!d.ok){
+    setStatus(d.message, "err");
+    $("btnRender").disabled = false;
+    return;
+  }
+  lastLog = 0;
+  $("log").textContent = "";
+  $("outputs").innerHTML = "";
+  setStatus("渲染中…", "run");
+  if(!polling) polling = setInterval(pollLog, 700);
+  pollLog();
+}
+
+async function pollLog(){
+  try{
+    const r = await fetch("/api/log?since=" + lastLog);
+    const d = await r.json();
+    if(d.lines && d.lines.length){
+      const box = $("log");
+      const near = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
+      box.textContent += (box.textContent ? "\n" : "") + d.lines.join("\n");
+      if(near) box.scrollTop = box.scrollHeight;
+      lastLog = d.next;
+    }
+    if(d.running){
+      $("btnRender").disabled = true;
+      setStatus("渲染中…", "run");
+    }else{
+      $("btnRender").disabled = false;
+      clearInterval(polling); polling = null;
+      if(d.code === 0){ setStatus("完成", "ok"); renderOutputs(d.outputs); }
+      else if(d.code === null){ setStatus("就绪"); renderOutputs(d.outputs); }
+      else { setStatus("结束，退出码 " + d.code, "err"); renderOutputs(d.outputs); }
+    }
+  }catch(err){ /* 服务重启中，下一轮再试 */ }
+}
+function renderOutputs(list){
+  if(!list || !list.length) return;
+  const box = $("outputs");
+  box.innerHTML = "输出：" + list.map(o =>
+    `<a href="#" data-path="${escapeHtml(o.path)}">${escapeHtml(o.name)}` +
+    ` <span style="color:var(--muted)">(${(o.size/1048576).toFixed(2)} MB)</span></a>`).join("");
+  box.querySelectorAll("a").forEach(a => a.onclick = e => {
+    e.preventDefault();
+    fetch("/api/open", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({path: a.dataset.path})});
+  });
+}
+
+$("btnLoad").onclick = () => loadSelection(false);
+$("btnRender").onclick = startRender;
+$("btnOpen").onclick = () => fetch("/api/open", {method:"POST",
+  headers:{"Content-Type":"application/json"}, body:"{}"});
+
+renderPresets();
+pollLog();
+loadPresets();
+loadSelection(true);
+</script>
+</body>
+</html>
