@@ -25,14 +25,61 @@ import time
 
 import unreal
 
-ROOT = "G:/ASBatchExporter"
+def _detect_root():
+    """推导工具根目录，不写死本机路径。
+
+    注入进编辑器后 __file__ 是脚本真实路径，可以往上推四级；
+    cwd / 环境变量作为兜底。校验标准是目录下有 config 或 runtime。
+    """
+    cands = [os.environ.get("AS_TOOL_ROOT") or ""]
+    try:
+        here = os.path.abspath(__file__)
+        cands.append(os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.dirname(here)))))
+    except NameError:
+        pass
+    cands.append(os.getcwd())
+    for c in cands:
+        if not c:
+            continue
+        if os.path.isdir(os.path.join(c, "config")) or os.path.isdir(os.path.join(c, "runtime")):
+            return c.replace("\\", "/")
+    raise RuntimeError("推导不到工具根目录，请设置环境变量 AS_TOOL_ROOT")
+
+
+ROOT = _detect_root()
 IPC = os.path.join(ROOT, "runtime", "ipc")
 CMD_FILE = os.path.join(IPC, "command.json")
 STATUS_FILE = os.path.join(IPC, "status.json")
 DONE_FILE = os.path.join(IPC, "done.json")
+STOP_FILE = os.path.join(IPC, "stop.flag")
 
 STAGE_OFFSET = unreal.Vector(0.0, 0.0, -300000.0)
 DEFAULT_MATERIAL = "/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"
+
+# 方位角语义：0 = 相机正对模型正面。模型资产的"正面"未必是 -X，
+# 用一个水平偏移把它折算到世界方位角。当前工程资产（SK_Teapot 系列）正面朝 +Y，
+# 对应偏移 -90；换成正面朝 -X 的资产时把 az_offset_deg 设为 0 即可。
+AZ_OFFSET_DEFAULT = -90.0
+
+
+def num(cmd, key, default):
+    """取数值参数。
+
+    不能用 `cmd.get(k) or default`：0 是合法取值（方位角 0 = 正对、仰角 0 = 平视），
+    但 `0 or -30` 会静默换成 -30，用户在界面上填的 0 从来没生效过。
+    """
+    v = cmd.get(key)
+    if v is None or v == "":
+        return float(default)
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def az_radians(cmd, default=-30.0):
+    return math.radians(num(cmd, "azimuth_deg", default) + num(cmd, "az_offset_deg", AZ_OFFSET_DEFAULT))
 
 _state = {"handle": None}
 _CB = None  # 保留回调引用，防止被 GC
@@ -100,6 +147,12 @@ class Renderer(object):
         self.scan_n = 16
         self.frame_count = 1
         self.out_dir = ""
+        # 计时探针：每帧吃几个 tick、capture/export 各花多久
+        self.timing = {"ticks": 0, "frame_ticks": [], "capture_ms": [],
+                       "export_ms": [], "tick_gap_ms": []}
+        self._last_tick = 0.0
+        self._ticks_this_frame = 0
+        self._tick_warned = False
 
     # ---------- 状态输出 ----------
     def status(self, **kw):
@@ -355,12 +408,12 @@ class Renderer(object):
     def _fit_distance(self, center, minp, maxp):
         """把包围盒 8 个角点投影到相机平面，反推刚好装下它所需的距离。
         比用轴对齐 extent 估更准：斜向的位移不会被虚高放大，角色也就不会缩得过小。"""
-        w = int(self.cmd.get("width") or 640)
-        h = int(self.cmd.get("height") or 360)
-        fov = float(self.cmd.get("fov") or 45.0)
-        az = math.radians(float(self.cmd.get("azimuth_deg") or -30.0))
-        el = math.radians(float(self.cmd.get("elevation_deg") or 8.0))
-        margin = float(self.cmd.get("margin") or 1.4)
+        w = int(num(self.cmd, "width", 640))
+        h = int(num(self.cmd, "height", 360))
+        fov = num(self.cmd, "fov", 45.0)
+        az = az_radians(self.cmd)
+        el = math.radians(num(self.cmd, "elevation_deg", 8.0))
+        margin = num(self.cmd, "margin", 1.4)
         ca, sa = math.cos(az), math.sin(az)
         ce, se = math.cos(el), math.sin(el)
         f = (ce * ca, ce * sa, -se)          # 相机前向
@@ -384,12 +437,12 @@ class Renderer(object):
     def _camera_pose(self, origin, extent):
         """固定机位：按包围盒算一次相机位姿，之后整段不再变。
         角度对齐 UE 里双击 AS 打开的预览视口（侧前方 3/4、轻微俯视）。"""
-        w = int(self.cmd.get("width") or 640)
-        h = int(self.cmd.get("height") or 360)
-        fov = float(self.cmd.get("fov") or 45.0)
-        az = math.radians(float(self.cmd.get("azimuth_deg") or -30.0))
-        el = math.radians(float(self.cmd.get("elevation_deg") or 8.0))
-        margin = float(self.cmd.get("margin") or 1.9)
+        w = int(num(self.cmd, "width", 640))
+        h = int(num(self.cmd, "height", 360))
+        fov = num(self.cmd, "fov", 45.0)
+        az = az_radians(self.cmd)
+        el = math.radians(num(self.cmd, "elevation_deg", 8.0))
+        margin = num(self.cmd, "margin", 1.9)
         tan_v = math.tan(math.radians(fov * 0.5))
         aspect = float(w) / float(h)
         dist_v = max(extent.z, 1.0) / tan_v
@@ -502,8 +555,8 @@ class Renderer(object):
         ez = (highs[2] - lows[2]) * 0.5
         origin = unreal.Vector(cx, cy, cz)
 
-        az = math.radians(float(self.cmd.get("azimuth_deg") or -30.0))
-        el = math.radians(float(self.cmd.get("elevation_deg") or 8.0))
+        az = az_radians(self.cmd)
+        el = math.radians(num(self.cmd, "elevation_deg", 8.0))
         dist = self._fit_distance((cx, cy, cz), lows, highs)
         loc = unreal.Vector(
             cx - dist * math.cos(el) * math.cos(az),
@@ -517,12 +570,12 @@ class Renderer(object):
             % (cx, cy, cz, ex, ey, ez, dist))
 
     def setup_camera(self, task):
-        w = int(self.cmd.get("width") or 640)
-        h = int(self.cmd.get("height") or 360)
-        fov = float(self.cmd.get("fov") or 40.0)
-        az = math.radians(float(self.cmd.get("azimuth_deg") or 0.0))
-        el = math.radians(float(self.cmd.get("elevation_deg") or 10.0))
-        margin = float(self.cmd.get("margin") or 1.75)
+        w = int(num(self.cmd, "width", 640))
+        h = int(num(self.cmd, "height", 360))
+        fov = num(self.cmd, "fov", 40.0)
+        az = az_radians(self.cmd, 0.0)
+        el = math.radians(num(self.cmd, "elevation_deg", 10.0))
+        margin = num(self.cmd, "margin", 1.75)
 
         origin, extent, src = self._measure()
         tan_v = math.tan(math.radians(fov * 0.5))
@@ -578,7 +631,7 @@ class Renderer(object):
         # 不写后处理设置。实测这套引擎里给 SceneCapture 写手动曝光/色彩增益
         # 会直接把画面压成全黑（RGB 全 0），而默认参数下的自动曝光是正常的。
 
-        fps = float(self.cmd.get("fps") or 60.0)
+        fps = num(self.cmd, "fps", 60.0)
         if self.duration <= 0:
             self.duration = 1.0 / fps
         total = max(1, int(round(self.duration * fps)))
@@ -607,26 +660,74 @@ class Renderer(object):
         self.cap = None
         self.rt = None
 
+    def purge_stale(self):
+        """清掉上一轮留在关卡里的舞台对象。
+
+        STAGE_OFFSET 在 z=-300000（远在地下），所以「z < -250000」的一定是我们放的，
+        不会误删用户自己的场景。历史版本正常结束不调 cleanup，残留的模型停在最后一帧，
+        下一轮就会看到两个模型：一个不动（残留）、一个在动（新建）。
+        """
+        try:
+            actors = unreal.EditorLevelLibrary.get_all_level_actors()
+        except Exception as exc:
+            warn("purge: get_all_level_actors failed: %s" % str(exc)[:100])
+            return 0
+        removed = 0
+        for a in actors:
+            try:
+                loc = a.get_actor_location()
+            except Exception:
+                continue
+            if loc.z > -250000:
+                continue
+            try:
+                label = a.get_actor_label()
+            except Exception:
+                label = "?"
+            done = False
+            try:
+                a.destroy_actor()
+                done = True
+            except Exception:
+                try:
+                    unreal.EditorLevelLibrary.destroy_actor(a)
+                    done = True
+                except Exception:
+                    pass
+            if done:
+                removed += 1
+                log("purge 残留: %s z=%.0f" % (label, loc.z))
+        if removed:
+            warn("已清理 %d 个上次残留的舞台对象" % removed)
+        return removed
+
     # ---------- 逐帧 ----------
     def sample_time(self):
-        fps = float(self.cmd.get("fps") or 60.0)
+        fps = num(self.cmd, "fps", 60.0)
         t = self.frame_i / fps
         return min(t, max(0.0, self.duration - 1e-4))
 
     def capture_current(self):
         # 先按当前姿势重新取景，再抓图
+        t0 = time.time()
         self._frame_camera()
         self.cap.capture_scene()
+        self.timing["capture_ms"].append(round((time.time() - t0) * 1000, 1))
         self.status(phase="capture")
 
     def export_current(self):
         # 4.26 签名：export_render_target(world, rt, file_path, file_name)
         # file_path 是目录，file_name 必须自带 .png 后缀（UE 不自动补）
+        t0 = time.time()
         name = "frame_%06d.png" % self.frame_i
         path = os.path.join(self.out_dir, name)
         unreal.RenderingLibrary.export_render_target(self.world, self.rt, self.out_dir, name)
         if not os.path.isfile(path):
             raise RuntimeError("export produced no file: %s" % path)
+        self.timing["export_ms"].append(round((time.time() - t0) * 1000, 1))
+        self.timing["frame_ticks"].append(self._ticks_this_frame)
+        self._ticks_this_frame = 0
+        self._warn_if_tick_starved()
         self.frames.append({"frame": self.frame_i, "t": round(self.sample_time(), 4),
                             "path": path, "bytes": os.path.getsize(path)})
         self.frame_i += 1
@@ -635,6 +736,21 @@ class Renderer(object):
     # ---------- tick ----------
     def tick(self, delta_seconds):
         try:
+            now = time.time()
+            if self._last_tick:
+                self.timing["tick_gap_ms"].append(round((now - self._last_tick) * 1000, 1))
+            self._last_tick = now
+            self._ticks_this_frame += 1
+            self.timing["ticks"] += 1
+            # 外部要求停止（关窗口 / Ctrl-C）时优雅收尾，避免留下半截帧继续跑
+            if self.phase not in ("done", "error", "cancelled") and os.path.isfile(STOP_FILE):
+                warn("收到停止标记，提前结束")
+                self.cleanup()
+                self.error = "cancelled by user"
+                self.phase = "cancelled"
+                self.status()
+                self.finish()
+                return
             self.step()
         except Exception as exc:
             import traceback
@@ -659,6 +775,7 @@ class Renderer(object):
 
         if self.phase in ("init", "next_task"):
             if self.phase == "init":
+                self.purge_stale()
                 self.load_tasks()
                 if not self.tasks:
                     raise RuntimeError("no renderable task in job file")
@@ -786,7 +903,53 @@ class Renderer(object):
         self.tasks = tasks
         log("tasks=%d from %s" % (len(tasks), path))
 
+    def _warn_if_tick_starved(self):
+        """编辑器 tick 掉到 10fps 以下时提醒：这是渲染慢 10 倍的主因，
+        不是分辨率也不是 PNG。典型诱因是开着 AS/Sequencer 预览窗口。"""
+        if self._tick_warned:
+            return
+        gaps = self.timing["tick_gap_ms"][-30:]
+        if len(gaps) < 20:
+            return
+        avg = sum(gaps) / len(gaps)
+        if avg < 100:
+            return
+        self._tick_warned = True
+        warn("编辑器 tick 只有 %.1f fps（间隔 %.0fms），渲染会慢好几倍。"
+             "关掉双击 AS 打开的预览窗口、Sequencer 预览，或把编辑器切到前台再渲"
+             % (1000.0 / avg, avg))
+
+    def _write_timing(self):
+        """把计时摘要写到 runtime/logs/timing.json，优化前先看清楚钱花在哪。"""
+        def stat(xs):
+            if not xs:
+                return {}
+            v = sorted(xs)
+            return {"n": len(v), "avg": round(sum(v) / len(v), 1),
+                    "p50": round(v[len(v) // 2], 1), "max": round(v[-1], 1)}
+
+        try:
+            payload = {
+                "ticks_total": self.timing["ticks"],
+                "frames": len(self.frames),
+                "tick_gap_ms": stat(self.timing["tick_gap_ms"]),
+                "ticks_per_frame": stat([float(x) for x in self.timing["frame_ticks"]]),
+                "capture_ms": stat(self.timing["capture_ms"]),
+                "export_ms": stat(self.timing["export_ms"]),
+            }
+            write_json(os.path.join(ROOT, "runtime", "logs", "timing.json"), payload)
+            log("timing: %s" % json.dumps(payload, ensure_ascii=False))
+        except Exception as exc:
+            warn("timing write failed: %s" % exc)
+
     def finish(self):
+        self._write_timing()
+        # 正常结束也要清场：否则关卡里会留一个静止的模型，
+        # 下次渲染就变成"两个模型，一个不动一个动"
+        try:
+            self.cleanup()
+        except Exception as exc:
+            warn("cleanup on finish failed: %s" % str(exc)[:120])
         try:
             write_json(DONE_FILE, {
                 "phase": self.phase,
@@ -810,6 +973,7 @@ def main():
     if not os.path.isfile(CMD_FILE):
         warn("command.json missing")
         return
+    log("tool root=%s" % ROOT)
     with open(CMD_FILE, encoding="utf-8") as fh:
         cmd = json.load(fh)
     if not cmd.get("out_dir"):

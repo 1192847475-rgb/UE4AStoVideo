@@ -1,0 +1,38 @@
+# -*- mode: python ; coding: utf-8 -*-
+
+
+a = Analysis(
+    ['app/desktop_tk.py'],
+    pathex=['scripts', 'src/core'],
+    binaries=[],
+    datas=[('config/camera_presets.json', 'config')],
+    hiddenimports=['uuid', 'logging', 'argparse', 're', 'struct', 'select', 'socket', 'threading', 'runpy', 'traceback', 'subprocess', 'json', 'time', 'mimetypes', 'webbrowser', 'http.server', 'urllib.request'],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[],
+    noarchive=False,
+    optimize=0,
+)
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.datas,
+    [],
+    name='AS渲染工具',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    runtime_tmpdir=None,
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+)

@@ -16,18 +16,99 @@ import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HERE = os.path.dirname(os.path.abspath(__file__))
-UI_DIR = os.path.join(ROOT, "app", "ui")
+FROZEN = bool(getattr(sys, "frozen", False))
+if FROZEN:
+    # 打包成 exe 后：数据目录跟 exe 同级，界面文件在解包目录里
+    ROOT = os.path.dirname(os.path.abspath(sys.executable))
+    BUNDLE = getattr(sys, "_MEIPASS", ROOT)
+    # 脚本目录是 exe 同级的 scripts/（源码随 exe 一起发布），不是 exe 所在目录
+    HERE = os.path.join(ROOT, "scripts")
+else:
+    ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    BUNDLE = ROOT
+    HERE = os.path.dirname(os.path.abspath(__file__))
+UI_DIR = os.path.join(BUNDLE, "app", "ui")
 IPC = os.path.join(ROOT, "runtime", "ipc")
 JOBS = os.path.join(ROOT, "runtime", "jobs")
 PORT_FILE = os.path.join(ROOT, "runtime", "ui.port")
+DESKTOP = bool(os.environ.get("AS_DESKTOP"))
+
+sys.path.insert(0, os.path.join(BUNDLE, "src", "core"))
+sys.path.insert(0, os.path.join(ROOT, "src", "core"))
+from launcher import script_cmd  # noqa: E402
 
 LOG = []
+
+
+# ---------------------------------------------------------------- 用户设置
+# 输出目录这类"用户自己的选择"不写进仓库，统一放在 %LOCALAPPDATA%\ASBatchExporter\，
+# 否则一提交就把个人路径带进 git，或者渲染产物落进工作区污染提交。
+def user_cfg_path():
+    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"),
+                                                          "AppData", "Local")
+    return os.path.join(base, "ASBatchExporter", "user_settings.json")
+
+
+def load_user_cfg():
+    return read_json(user_cfg_path()) or {}
+
+
+def save_user_cfg(patch):
+    doc = load_user_cfg()
+    doc.update(patch or {})
+    path = user_cfg_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False, indent=2)
+    except Exception as exc:
+        add_log("保存用户设置失败: %s" % str(exc)[:120])
+    return doc
+
+
+def suggest_out_dir():
+    """首次使用的建议目录：用户的「视频」目录，一定在仓库外。"""
+    home = os.path.expanduser("~")
+    for name in ("Videos", "视频", "Movies"):
+        p = os.path.join(home, name)
+        if os.path.isdir(p):
+            return p.replace("\\", "/")
+    return home.replace("\\", "/")
+
+
+def inside_repo(path):
+    """判断路径是否落在工具目录（git 仓库）里。"""
+    try:
+        p = os.path.abspath(path).replace("\\", "/").rstrip("/").lower()
+        r = os.path.abspath(ROOT).replace("\\", "/").rstrip("/").lower()
+        return p == r or p.startswith(r + "/")
+    except Exception:
+        return False
+
+
+def out_dir_error(path):
+    """校验用户选的输出目录，返回错误信息；没问题返回 None。"""
+    if not path:
+        return "还没有选择输出目录。点「浏览…」选一个仓库外的空目录，第一次渲染必须先选。"
+    if inside_repo(path):
+        return ("不能放在工具目录（仓库）里：%s\n换一个仓库外的目录，否则渲染产物会被 git 扫到。"
+                % os.path.abspath(path))
+    return None
+
 LOG_LOCK = threading.Lock()
 LOG_LIMIT = 6000
 STATE = {"running": False, "code": None, "started": 0.0, "job": "", "out_dir": ""}
 PROC = None
+
+# 独立进程里跑的目录选择框（避免在 HTTP 线程里动 tkinter）
+TK_PICK_CODE = (
+    "import os, tkinter as tk\n"
+    "from tkinter import filedialog\n"
+    "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True)\n"
+    "p = filedialog.askdirectory(title='选择输出目录',"
+    " initialdir=os.environ.get('AS_PICK_INITIAL') or None)\n"
+    "print(p or '')\n"
+)
 
 
 def load_cfg():
@@ -61,6 +142,27 @@ def slice_log(since):
         return LOG[since:], len(LOG)
 
 
+def render_progress():
+    """读编辑器里渲染器写的 status.json，给界面显示「第几个 AS / 第几帧」。
+
+    日志被管道缓冲时界面会像卡死，这个进度是绕开日志的独立通道。
+    """
+    data = read_json(os.path.join(IPC, "status.json")) or {}
+    if not data:
+        return {}
+    try:
+        return {
+            "phase": data.get("phase") or "",
+            "task_index": int(data.get("task_index") or 0),
+            "task_count": int(data.get("task_count") or 0),
+            "task_name": data.get("task_name") or "",
+            "frame": int(data.get("frame") or 0),
+            "frame_count": int(data.get("frame_count") or 0),
+        }
+    except (TypeError, ValueError):
+        return {}
+
+
 def recent_outputs(out_dir, n=4):
     try:
         items = []
@@ -81,13 +183,14 @@ def collect_selection():
     entry = os.path.join(ROOT, "src", "adapters", "ue426", "cbx.py")
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     try:
-        r = subprocess.run([sys.executable, remote, "--file", entry.replace("\\", "/")],
+        r = subprocess.run(script_cmd(remote, ["--file", entry.replace("\\", "/")]),
                            capture_output=True, env=env, timeout=240)
     except subprocess.TimeoutExpired:
         return None, "读取超时：UE 编辑器可能正忙，等一下再试。"
     out = (r.stdout or b"").decode("utf-8", "replace")
     if "成功: True" not in out:
-        return None, "读取失败。请确认 UE 编辑器已打开、工程已加载。\n" + out[-500:]
+        err = (r.stderr or b"").decode("utf-8", "replace")[-400:]
+        return None, "读取失败。请确认 UE 编辑器已打开、工程已加载。\n" + (out[-400:] + err)
     payload = read_json(os.path.join(JOBS, "latest.json"))
     if not payload:
         return None, "读取失败：任务清单没有生成。"
@@ -109,6 +212,26 @@ def pump(proc, out_dir):
     PROC = None
 
 
+def pick_dir(initial=""):
+    """弹出系统原生的文件夹选择框。
+    单独开一个进程跑 tkinter：调色板/对话框必须在主线程，不能让服务线程带崩。"""
+    env = dict(os.environ, AS_PICK_INITIAL=initial or "")
+    if FROZEN:
+        cmd = [sys.executable, "--pickdir"]
+    else:
+        cmd = [sys.executable, "-c", TK_PICK_CODE]
+    try:
+        r = subprocess.run(cmd, capture_output=True, env=env, timeout=300)
+    except subprocess.TimeoutExpired:
+        return "", "选择目录超时"
+    out = (r.stdout or b"").decode("utf-8", "replace").strip()
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if line and os.path.isdir(line):
+            return line, None
+    return "", None
+
+
 def start_render(params):
     global PROC
     if STATE["running"]:
@@ -123,18 +246,32 @@ def start_render(params):
         return False, "任务清单里没有可渲染的 AS。"
 
     cfg = load_cfg()
-    out_dir = cfg.get("output_dir") or os.path.join(ROOT, "runtime", "output")
+    # 输出目录：界面传的 > 用户上次选的（仓库外）> 空。绝不再回退到仓库内的 runtime/output
+    out_dir = (params.get("out_dir") or "").strip() or load_user_cfg().get("output_dir") or ""
+    err = out_dir_error(out_dir)
+    if err:
+        return False, err
+    out_dir = out_dir.replace("\\", "/")
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except Exception as exc:
+        return False, "输出目录不可用：%s" % str(exc)[:120]
+    save_user_cfg({"output_dir": out_dir})
     width = int(params.get("width") or cfg["render"]["width"])
     height = int(params.get("height") or cfg["render"]["height"])
     fps = float(params.get("fps") or cfg["render"]["fps"])
 
-    cmd = [sys.executable, "-u", os.path.join(HERE, "run_pipeline.py"),
-           "--job", job, "--yes",
-           "--width", str(width), "--height", str(height), "--fps", "%g" % fps,
-           "--az", "%g" % float(params.get("az", -30)),
-           "--el", "%g" % float(params.get("el", 8)),
-           "--fov", "%g" % float(params.get("fov", 45)),
-           "--margin", "%g" % float(params.get("margin", 1.4))]
+    if FROZEN:
+        cmd = [sys.executable, "--run", "scripts/run_pipeline.py"]
+    else:
+        cmd = script_cmd(os.path.join(HERE, "run_pipeline.py"))
+    cmd += ["--job", job, "--yes",
+            "--out", out_dir,
+            "--width", str(width), "--height", str(height), "--fps", "%g" % fps,
+            "--az", "%g" % float(params.get("az", 60)),
+            "--el", "%g" % float(params.get("el", 8)),
+            "--fov", "%g" % float(params.get("fov", 45)),
+            "--margin", "%g" % float(params.get("margin", 1.4))]
     if params.get("raw"):
         cmd.append("--raw-motion")
     if params.get("follow"):
@@ -149,7 +286,9 @@ def start_render(params):
     STATE["started"] = time.time()
     STATE["outputs"] = []
     STATE["out_dir"] = out_dir
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    # PYTHONUNBUFFERED：不设的话管道里的 print 会攒到进程结束才吐，
+    # 界面上日志区一直空着，看起来像卡死
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
     PROC = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, env=env)
     threading.Thread(target=pump, args=(PROC, out_dir), daemon=True).start()
@@ -159,8 +298,11 @@ def start_render(params):
 class Handler(BaseHTTPRequestHandler):
     server_version = "ASBatchExporterUI"
 
-    def log_message(self, *args):
-        pass
+    def log_message(self, fmt, *args):
+        # 排查界面问题时可开 AS_DEBUG_HTTP=1 看请求
+        if os.environ.get("AS_DEBUG_HTTP"):
+            sys.stderr.write("[http] " + (fmt % args) + "\n")
+            sys.stderr.flush()
 
     def _send(self, body, ctype, code=200):
         self.send_response(code)
@@ -204,7 +346,9 @@ class Handler(BaseHTTPRequestHandler):
                 "width": cfg["render"]["width"],
                 "height": cfg["render"]["height"],
                 "fps": cfg["render"]["fps"],
-                "out_dir": cfg.get("output_dir") or "",
+                "out_dir": load_user_cfg().get("output_dir") or "",
+                "suggest_out": suggest_out_dir(),
+                "desktop": DESKTOP,
             })
             return
         if path == "/api/presets":
@@ -222,7 +366,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/log":
             lines, nxt = slice_log(query.get("since", 0))
             # 每次重新扫目录，手动删掉的文件不会继续挂在列表里
-            out_dir = STATE.get("out_dir") or load_cfg().get("output_dir") or ""
+            out_dir = STATE.get("out_dir") or load_user_cfg().get("output_dir") or ""
             outputs = [] if STATE["running"] or not out_dir else recent_outputs(out_dir)
             self._json({"lines": lines, "next": nxt,
                         "running": STATE["running"], "code": STATE["code"],
@@ -242,8 +386,13 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg = start_render(body)
             self._json({"ok": ok, "message": msg})
             return
+        if path == "/api/pickdir":
+            cur = body.get("initial") or load_user_cfg().get("output_dir") or suggest_out_dir()
+            p, err = pick_dir(cur)
+            self._json({"ok": bool(p), "path": p, "error": err})
+            return
         if path == "/api/open":
-            target = body.get("path") or load_cfg().get("output_dir") or ROOT
+            target = body.get("path") or load_user_cfg().get("output_dir") or suggest_out_dir()
             try:
                 os.startfile(target)  # noqa: S606 - 本地工具，打开资源管理器
                 self._json({"ok": True})
@@ -290,6 +439,17 @@ def open_browser(url):
         pass
 
 
+def start_server():
+    """起本地服务，返回 (port, server)。桌面窗口和浏览器两种模式都用它。"""
+    os.makedirs(os.path.join(ROOT, "runtime"), exist_ok=True)
+    port = pick_port()
+    with open(PORT_FILE, "w", encoding="utf-8") as fh:
+        fh.write(str(port))
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return port, srv
+
+
 def main():
     existing = already_running()
     if existing:
@@ -297,21 +457,23 @@ def main():
         open_browser("http://127.0.0.1:%d" % existing)
         return 0
 
-    port = pick_port()
-    os.makedirs(os.path.join(ROOT, "runtime"), exist_ok=True)
-    with open(PORT_FILE, "w", encoding="utf-8") as fh:
-        fh.write(str(port))
-
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    port, srv = start_server()
     url = "http://127.0.0.1:%d" % port
     print("AS 渲染工具: %s" % url)
     print("关闭本窗口即停止服务。")
     threading.Timer(0.8, lambda: open_browser(url)).start()
     try:
-        srv.serve_forever()
+        while True:
+            time.sleep(1.0)
     except KeyboardInterrupt:
         pass
     finally:
+        srv.shutdown()
+        try:
+            with open(os.path.join(IPC, "stop.flag"), "w", encoding="utf-8") as fh:
+                fh.write("stop")
+        except Exception:
+            pass
         try:
             os.remove(PORT_FILE)
         except Exception:

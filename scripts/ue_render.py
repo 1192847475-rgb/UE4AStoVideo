@@ -26,8 +26,12 @@ IPC = os.path.join(ROOT, "runtime", "ipc")
 CMD_FILE = os.path.join(IPC, "command.json")
 STATUS_FILE = os.path.join(IPC, "status.json")
 DONE_FILE = os.path.join(IPC, "done.json")
+STOP_FILE = os.path.join(IPC, "stop.flag")
 ENTRY = os.path.join(ROOT, "src", "adapters", "ue426", "render_jobs.py")
 REMOTE = os.path.join(ROOT, "scripts", "ue_remote.py")
+
+sys.path.insert(0, os.path.join(ROOT, "src", "core"))
+from launcher import script_cmd  # noqa: E402
 
 
 def write_json(path, obj):
@@ -125,6 +129,12 @@ def motion_check(frames, ff):
 
 
 def run_pass(cmd, timeout, label):
+    # 清掉上一轮可能残留的停止标记
+    if os.path.isfile(STOP_FILE):
+        try:
+            os.remove(STOP_FILE)
+        except Exception:
+            pass
     for p in (DONE_FILE, STATUS_FILE):
         if os.path.isfile(p):
             os.remove(p)
@@ -132,7 +142,7 @@ def run_pass(cmd, timeout, label):
 
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
-    r = subprocess.run([sys.executable, REMOTE, "--file", ENTRY.replace("\\", "/")],
+    r = subprocess.run(script_cmd(REMOTE, ["--file", ENTRY.replace("\\", "/")]),
                        capture_output=True, env=env)
     out = (r.stdout or b"").decode("utf-8", "replace")
     if "成功: True" not in out and "成功: True" not in (r.stdout or b"").decode("mbcs", "replace"):
@@ -185,7 +195,9 @@ def main():
     ap.add_argument("--warmup", type=int, default=60)
     ap.add_argument("--fov", type=float, default=45.0)
     ap.add_argument("--az", type=float, default=-30.0,
-                    help="方位角（度），0=从 -X 正面看；-30 接近 AS 预览视口的 3/4 侧前视角")
+                    help="方位角（度），相对模型正面：0=正对正面，90=侧面，180=背面")
+    ap.add_argument("--az-offset", dest="az_offset", type=float, default=-90.0,
+                    help="模型正面相对 -X 的水平偏移（度）。当前资产正面朝 +Y，取 -90")
     ap.add_argument("--el", type=float, default=8.0, help="仰角（度）")
     ap.add_argument("--margin", type=float, default=1.4,
                     help="构图留白倍率，越大画面越远")
@@ -232,6 +244,7 @@ def main():
         "warmup_ticks": a.warmup,
         "fov": a.fov,
         "azimuth_deg": a.az,
+        "az_offset_deg": a.az_offset,
         "elevation_deg": a.el,
         "margin": a.margin,
         "auto_frame": a.follow_camera,
@@ -310,4 +323,14 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        # 外部 Ctrl-C / 关界面时通知编辑器内的渲染器收尾
+        try:
+            os.makedirs(IPC, exist_ok=True)
+            with open(STOP_FILE, "w", encoding="utf-8") as fh:
+                fh.write("stop")
+        except Exception:
+            pass
+        sys.exit(130)

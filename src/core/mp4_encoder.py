@@ -56,7 +56,10 @@ def probe(mp4, ffprobe):
 
 
 def unique_path(path):
-    """不覆盖已有文件：同名时加 _2 / _3 后缀"""
+    """不覆盖已有文件：同名时加 _2 / _3 后缀
+
+    保留函数但默认不再使用：工具统一走"同名覆盖 + 界面弹窗确认"的语义。
+    """
     if not os.path.exists(path):
         return path
     base, ext = os.path.splitext(path)

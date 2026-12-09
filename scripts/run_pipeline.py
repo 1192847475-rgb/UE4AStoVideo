@@ -25,6 +25,7 @@ TEMP = os.path.join(ROOT, "runtime", "temp")
 
 sys.path.insert(0, os.path.join(ROOT, "src", "core"))
 import mp4_encoder  # noqa: E402
+from launcher import script_cmd  # noqa: E402
 
 
 def load_cfg():
@@ -48,7 +49,7 @@ def collect_selection():
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
     print("读取 Content Browser 选中项...")
-    r = subprocess.run([sys.executable, remote, "--file", entry.replace("\\", "/")],
+    r = subprocess.run(script_cmd(remote, ["--file", entry.replace("\\", "/")]),
                        capture_output=True, env=env, timeout=180)
     out = (r.stdout or b"").decode("utf-8", "replace")
     if "成功: True" not in out:
@@ -72,10 +73,12 @@ def print_tasks(tasks):
             print("      · %s" % n)
 
 
-def encode_tasks(tasks, frames_root, out_dir, cfg_raw):
+def encode_tasks(tasks, frames_root, out_dir, cfg_raw, fps=None):
     ff = cfg_raw["ffmpeg"]["ffmpeg_exe"]
     fp = cfg_raw["ffmpeg"]["ffprobe_exe"]
-    fps = float(cfg_raw["render"]["fps"])
+    # 必须用本次渲染的 fps，不能用配置里的默认值：
+    # 30fps 抓的帧按 60fps 编码会让成片正好快一倍
+    fps = float(fps or cfg_raw["render"]["fps"])
     crf = int(cfg_raw["render"]["crf"])
     results = []
     for t in tasks:
@@ -84,7 +87,12 @@ def encode_tasks(tasks, frames_root, out_dir, cfg_raw):
         if not os.path.isdir(frames):
             results.append((name, None, "没有帧目录"))
             continue
-        target = mp4_encoder.unique_path(os.path.join(out_dir, name + ".mp4"))
+        # 同名直接覆盖，不生成 _2 / _3 这类增量副本：
+        # 增量文件会让资产目录里堆一堆版本难以辨认，覆盖才是常规软件的语义。
+        # 覆盖确认在界面层做（渲染前弹窗），这里只提示一句。
+        target = os.path.join(out_dir, name + ".mp4")
+        if os.path.isfile(target):
+            print("  覆盖: %s" % target)
         ok, err, _ = mp4_encoder.encode(frames, target, ff, fps=fps, crf=crf)
         if not ok:
             results.append((name, None, err or "编码失败"))
@@ -122,7 +130,11 @@ def main():
     width = a.width or int(cfg_raw["render"]["width"])
     height = a.height or int(cfg_raw["render"]["height"])
     fps = a.fps or float(cfg_raw["render"]["fps"])
-    out_dir = a.out or cfg_raw.get("output_dir") or os.path.join(ROOT, "runtime", "output")
+    # 输出目录必须显式给出：默认落在仓库里会污染 git，所以这里不留兜底路径
+    out_dir = (a.out or cfg_raw.get("output_dir") or "").strip()
+    if not out_dir:
+        print("\n必须用 --out 指定输出目录（不能默认写进工具目录，会污染 git 提交）。")
+        return 2
 
     if a.job:
         payload = read_json(a.job) or {}
@@ -154,13 +166,14 @@ def main():
 
     stamp = time.strftime("%Y%m%d_%H%M%S")
     frames_root = os.path.join(TEMP, "render_%s" % stamp)
-    cmd = [
-        sys.executable, os.path.join(HERE, "ue_render.py"),
-        "--job", a.job or os.path.join(JOBS, "latest.json"),
+    # 任务清单统一用绝对路径：编辑器内渲染器的工作目录和这里不同，相对路径会找不到文件
+    job_path = os.path.abspath(a.job) if a.job else os.path.join(JOBS, "latest.json")
+    cmd = script_cmd(os.path.join(HERE, "ue_render.py"), [
+        "--job", job_path,
         "--out", frames_root.replace("\\", "/"),
         "--width", str(width), "--height", str(height), "--fps", "%g" % fps,
         "--frames", str(a.frames), "--task-limit", str(len(ready)),
-    ]
+    ])
     if a.raw_motion:
         cmd.append("--raw-motion")
     if a.follow_camera:
@@ -169,6 +182,9 @@ def main():
                       ("--fov", a.fov), ("--margin", a.margin)):
         if val is not None:
             cmd.extend([flag, "%g" % val])
+    # 模型朝向偏移：0 = 正对模型正面。默认取配置，不当成"用户参数"暴露在界面上
+    az_off = (cfg_raw.get("camera") or {}).get("az_offset_deg", -90.0)
+    cmd.extend(["--az-offset", "%g" % float(az_off)])
     print("\n开始渲染（编辑器窗口不要关闭）...")
     r = subprocess.run(cmd, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
     if r.returncode != 0:
@@ -177,17 +193,24 @@ def main():
             return 3
 
     print("\n=== 编码 MP4 ===")
-    results = encode_tasks(ready, frames_root, out_dir, cfg_raw)
+    results = encode_tasks(ready, frames_root, out_dir, cfg_raw, fps)
     bad = 0
+    dur_by_name = {t["as_name"]: (t.get("duration_sec") or 0.0) for t in ready}
     for name, info, err in results:
         if not info:
             bad += 1
             print("  ✗ %-40s %s" % (name, err[:120]))
             continue
-        print("  ✓ %-40s %s %dx%d %s %s 帧  %.3fs  %.2f MB"
+        got = info.get("duration") or 0.0
+        want = dur_by_name.get(name) or 0.0
+        drift = (got - want / 1.0) if want else 0.0
+        note = ""
+        if want and abs(drift) > max(0.05, want * 0.03):
+            note = "   ⚠ 时长与 AS 不一致（期望 %.3fs）" % want
+        print("  ✓ %-40s %s %dx%d %s %s 帧  %.3fs  %.2f MB%s"
               % (name, info.get("codec"), info.get("width") or 0, info.get("height") or 0,
                  info.get("pix_fmt"), info.get("frames"),
-                 info.get("duration") or 0.0, (info.get("size") or 0) / 1024.0 / 1024.0))
+                 got, (info.get("size") or 0) / 1024.0 / 1024.0, note))
 
     print("\n=== 汇总 ===")
     print("  成功 %d / %d" % (len(results) - bad, len(results)))

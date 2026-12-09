@@ -1,18 +1,18 @@
 {
-  "_readme": "界面上的机位预设。改完保存、刷新页面即生效，不用改代码。az/el/fov 单位为度，margin 是留白倍数（1.0 恰好贴边）。tip 为鼠标悬停说明，\\n 表示换行。",
+  "_readme": "界面上的机位预设。改完保存、刷新页面即生效，不用改代码。az/el/fov 单位为度，margin 是留白倍数（1.0 恰好贴边）。tip 为鼠标悬停说明，\\n 表示换行。\n方位角语义：0 = 相机正对模型正面，90 = 纯侧面，±180 = 背面。模型自身的正面朝向由 settings.local.json 的 camera.az_offset_deg 决定（当前资产正面朝 +Y，取 -90）。",
 
   "presets": [
     {
       "id": "default",
       "label": "默认",
-      "az": -30, "el": 8, "fov": 45, "margin": 1.4,
+      "az": 60, "el": 8, "fov": 45, "margin": 1.4,
       "raw": false, "follow": false,
-      "tip": "固定机位 + 角色原地表演，等同于 UE 里双击 AS 打开的预览视口\naz -30 / el 8 / fov 45 / margin 1.4"
+      "tip": "固定机位 + 角色原地表演，等同于 UE 里双击 AS 打开的预览视口\naz 60 = 正面偏 60° 的 3/4 侧前视角 / el 8 / fov 45 / margin 1.4"
     },
     {
       "id": "raw",
       "label": "带位移",
-      "az": -30, "el": 8, "fov": 45, "margin": 1.4,
+      "az": 60, "el": 8, "fov": 45, "margin": 1.4,
       "raw": true, "follow": false,
       "tip": "保留根位移：角色在固定画面里真实跑动，机位自动退远装下整个行程\n角色会比默认小一圈"
     },
@@ -21,40 +21,40 @@
       "label": "纯正面",
       "az": 0, "el": 8, "fov": 45, "margin": 1.4,
       "raw": false, "follow": false,
-      "tip": "相机正对角色（az 0），适合看左右对称的动作"
+      "tip": "相机正对角色正面（az 0），左右对称的动作看得最清"
     },
     {
       "id": "side",
       "label": "纯侧面",
-      "az": -90, "el": 8, "fov": 45, "margin": 1.4,
+      "az": 90, "el": 8, "fov": 45, "margin": 1.4,
       "raw": false, "follow": false,
-      "tip": "纯侧面视角（az -90），适合看前后摆动、步幅"
+      "tip": "纯侧面视角（az 90），适合看前后摆动、步幅、起跳落地的轨迹"
     },
     {
       "id": "top",
       "label": "俯视",
-      "az": -30, "el": 35, "fov": 45, "margin": 1.4,
+      "az": 60, "el": 35, "fov": 45, "margin": 1.4,
       "raw": false, "follow": false,
       "tip": "相机抬高 35 度，接近从头顶看，适合看地面动作和旋转"
     },
     {
       "id": "close",
       "label": "特写",
-      "az": -30, "el": 8, "fov": 32, "margin": 1.1,
+      "az": 60, "el": 8, "fov": 32, "margin": 1.1,
       "raw": false, "follow": false,
       "tip": "长焦 + 少留白：角色占满画面，适合看表情和手部细节"
     },
     {
       "id": "wide",
       "label": "广角",
-      "az": -30, "el": 8, "fov": 65, "margin": 1.3,
+      "az": 60, "el": 8, "fov": 65, "margin": 1.3,
       "raw": false, "follow": false,
       "tip": "广角：透视更夸张、空间感更强，接近游戏内镜头"
     },
     {
       "id": "follow",
       "label": "跟随视角",
-      "az": -30, "el": 8, "fov": 45, "margin": 1.2,
+      "az": 60, "el": 8, "fov": 45, "margin": 1.2,
       "raw": false, "follow": true,
       "tip": "逐帧跟随角色：大小位置恒定，只剩姿态变化，适合看不带位移的纯动作"
     }

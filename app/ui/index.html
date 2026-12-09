@@ -11,10 +11,12 @@
   --mono:"Cascadia Mono","Consolas","Courier New",monospace;
 }
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);display:flex;flex-direction:column;
   font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
-.app{max-width:1000px;margin:0 auto;padding:28px 24px 60px}
-header{display:flex;align-items:flex-end;gap:14px;margin-bottom:22px}
+.app{flex:1;width:100%;max-width:1600px;margin:0 auto;
+  padding:24px clamp(16px,2.4vw,34px) 34px;display:flex;flex-direction:column;min-height:0}
+header{display:flex;align-items:flex-end;gap:14px;margin-bottom:20px;flex:none}
 h1{margin:0;font-size:22px;font-weight:600;letter-spacing:.2px}
 header .sub{color:var(--muted);font-size:12.5px;padding-bottom:3px;flex:1}
 button{font:inherit;border-radius:8px;border:1px solid var(--line);background:#fff;
@@ -27,15 +29,16 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff;fo
 button.primary:hover{background:#1259c3;border-color:#1259c3}
 button.primary:disabled{background:#9dbdf0;border-color:#9dbdf0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;
-  padding:18px 20px;margin-bottom:16px}
-.card h2{margin:0 0 14px;font-size:14px;font-weight:600;color:var(--text)}
+  padding:16px 18px;margin-bottom:14px;min-width:0}
+.card.growable{flex:1;display:flex;flex-direction:column;min-height:180px}
+.card h2{margin:0 0 12px;font-size:14px;font-weight:600;color:var(--text);flex:none}
 .card h2 .hint{font-weight:400;color:var(--muted);font-size:12px;margin-left:8px}
-table{width:100%;border-collapse:collapse;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:13px;table-layout:auto}
 th{text-align:left;font-weight:500;color:var(--muted);font-size:12px;
-  padding:0 10px 8px;border-bottom:1px solid var(--line)}
-td{padding:9px 10px;border-bottom:1px solid #f0f2f4}
+  padding:0 8px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px;border-bottom:1px solid #f0f2f4;vertical-align:top}
 tr:last-child td{border-bottom:none}
-td.name{font-weight:500}
+td.name{font-weight:500;word-break:break-all}
 td.num{font-variant-numeric:tabular-nums;color:#374151}
 .badge{display:inline-block;padding:1px 8px;border-radius:20px;font-size:11.5px;
   background:#f1f3f5;color:var(--muted);white-space:nowrap}
@@ -48,7 +51,8 @@ td.num{font-variant-numeric:tabular-nums;color:#374151}
   padding:5px 14px;font-size:12.5px;cursor:pointer;color:#4b5563;transition:.15s}
 .chip:hover{border-color:#c9ced6}
 .chip.on{background:var(--accent-soft);border-color:#a9c6f5;color:var(--accent);font-weight:500}
-.fields{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));
+  gap:12px 14px;margin-bottom:14px}
 .field label{display:flex;align-items:center;gap:5px;font-size:12.5px;
   color:var(--muted);margin-bottom:5px}
 .field input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;
@@ -65,9 +69,9 @@ td.num{font-variant-numeric:tabular-nums;color:#374151}
 .row .grow{flex:1}
 select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;
   font:inherit;color:var(--text)}
-.log{margin:0;background:#0f1115;color:#d6dae1;border-radius:10px;padding:14px 16px;
-  font-family:var(--mono);font-size:12px;line-height:1.65;height:230px;overflow:auto;
-  white-space:pre-wrap;word-break:break-all}
+.log{margin:0;background:#0f1115;color:#d6dae1;border-radius:10px;padding:12px 14px;
+  font-family:var(--mono);font-size:12px;line-height:1.6;flex:1;min-height:120px;
+  overflow:auto;white-space:pre-wrap;word-break:break-all}
 .log:empty::before{content:"等待开始…";color:#5b6472}
 .status{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
 .dot{width:7px;height:7px;border-radius:50%;background:#c9ced6;flex:none}
@@ -75,9 +79,23 @@ select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;backgroun
 .dot.ok{background:var(--ok)}
 .dot.err{background:#d14343}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
-.outputs{margin-top:12px;font-size:13px}
+.outputs{margin-top:10px;font-size:13px}
 .outputs a{color:var(--accent);text-decoration:none;margin-right:14px}
 .outputs a:hover{text-decoration:underline}
+.outrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.outrow input{flex:1;min-width:240px;padding:8px 10px;border:1px solid var(--line);
+  border-radius:8px;background:#fff;color:var(--text);font-family:var(--mono);font-size:12.5px}
+.outrow input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.outrow button{white-space:nowrap}
+@media (max-width:860px){
+  .app{padding:16px 12px 24px}
+  h1{font-size:19px}
+  header .sub{display:none}
+  .fields{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+  .outrow input{min-width:0;flex-basis:100%}
+  table{font-size:12.5px}
+  th,td{padding:7px 6px}
+}
 .tip{position:fixed;z-index:99;max-width:280px;background:#1f2328;color:#f3f4f6;
   padding:9px 12px;border-radius:8px;font-size:12.5px;line-height:1.6;
   white-space:pre-line;display:none;box-shadow:0 6px 20px rgba(0,0,0,.18);pointer-events:none}
@@ -149,7 +167,13 @@ select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;backgroun
   </section>
 
   <section class="card">
-    <div class="row">
+    <h2>输出目录<span class="hint">渲染出的 mp4 存到这里，不存在会自动创建</span></h2>
+    <div class="outrow">
+      <input type="text" id="outDir" spellcheck="false" placeholder="选择一个文件夹…">
+      <button id="btnPick">浏览…</button>
+      <button id="btnOpen">打开</button>
+    </div>
+    <div class="row" style="margin-top:14px">
       <div class="status"><span class="dot" id="dot"></span><span id="statusText">就绪</span></div>
       <div class="grow"></div>
       <label class="toggle" style="color:var(--muted);font-size:12.5px">分辨率
@@ -160,17 +184,16 @@ select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;backgroun
         </select>
       </label>
       <button class="primary" id="btnRender">开始渲染</button>
-      <button id="btnOpen">打开输出目录</button>
     </div>
     <div class="outputs" id="outputs"></div>
   </section>
 
-  <section class="card">
+  <section class="card growable">
     <h2>日志</h2>
     <pre class="log" id="log"></pre>
   </section>
 
-  <div class="foot">关掉启动服务的命令行窗口即可停止界面</div>
+  <div class="foot" id="foot">关闭本窗口即退出</div>
 </div>
 
 <script>
@@ -319,6 +342,30 @@ function renderTasks(list){
   }).join("");
 }
 
+async function loadConfig(){
+  try{
+    const d = await (await fetch("/api/config")).json();
+    if(d.out_dir) $("outDir").value = d.out_dir;
+    const want = `${d.width}x${d.height}`;
+    if([...$("size").options].some(o => o.value === want)) $("size").value = want;
+    $("foot").textContent = d.desktop ? "关闭本窗口即退出" : "关掉启动服务的命令行窗口即可停止界面";
+  }catch(err){ /* 忽略，用默认值 */ }
+}
+
+async function pickDir(){
+  const btn = $("btnPick");
+  btn.disabled = true;
+  btn.textContent = "选择中…";
+  try{
+    const r = await fetch("/api/pickdir", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({initial: $("outDir").value})});
+    const d = await r.json();
+    if(d.ok) $("outDir").value = d.path;
+    else if(d.error) setStatus(d.error, "err");
+  }catch(err){ setStatus("选择目录失败：" + err, "err"); }
+  finally{ btn.disabled = false; btn.textContent = "浏览…"; }
+}
+
 async function startRender(){
   const ready = tasks.filter(t => t.status === "ready" && t.mesh);
   if(!tasks.length){ setStatus("先点右上角「读取选中 AS」", "err"); return; }
@@ -327,6 +374,7 @@ async function startRender(){
   const [w, h] = $("size").value.split("x").map(Number);
   const payload = {
     job: currentJob,
+    out_dir: $("outDir").value.trim(),
     az: Number(els.az.value), el: Number(els.el.value),
     fov: Number(els.fov.value), margin: Number(els.margin.value),
     raw: els.raw.checked, follow: els.follow.checked,
@@ -388,10 +436,14 @@ function renderOutputs(list){
 
 $("btnLoad").onclick = () => loadSelection(false);
 $("btnRender").onclick = startRender;
+$("btnPick").onclick = pickDir;
 $("btnOpen").onclick = () => fetch("/api/open", {method:"POST",
-  headers:{"Content-Type":"application/json"}, body:"{}"});
+  headers:{"Content-Type":"application/json"},
+  body: JSON.stringify({path: $("outDir").value.trim()})});
+$("outDir").addEventListener("keydown", e => { if(e.key === "Enter") $("btnPick").blur(); });
 
 renderPresets();
+loadConfig();
 pollLog();
 loadPresets();
 loadSelection(true);
