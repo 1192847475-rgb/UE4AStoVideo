@@ -1,0 +1,15 @@
+{
+  "_readme": "摄像机预设。location/rotation 为 UE 世界坐标（厘米 / 度）。预设值需在 Phase 0 用真实 AS 标定后再填，这里只给结构，不给假数据。",
+
+  "default": {
+    "label": "默认机位",
+    "location": [0, 0, 0],
+    "rotation": [0, 0, 0],
+    "field_of_view": 45.0,
+    "focus_distance": 0.0
+  },
+
+  "_presets": {
+    "_note": "按资源类型各存一套，避免用角色机位拍道具（道具通常更小、需要更近）",
+  }
+}

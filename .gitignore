@@ -1,0 +1,31 @@
+# ===== 运行产物（绝不入库）=====
+runtime/
+*.mp4
+*.png
+*.exr
+
+# ===== 本机私有配置（含个人绝对路径，不入库）=====
+config/settings.local.json
+config/*.local.json
+config/.gitconfig.personal
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# ===== 编辑器 / IDE =====
+.vscode/
+.idea/
+*.sublime-*
+
+# ===== 系统垃圾 =====
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ===== 日志 =====
+logs/
+*.log

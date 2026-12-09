@@ -1,0 +1,47 @@
+{
+  "_readme": "所有路径必须由使用者填写，代码中不允许硬编码。本文件入库；含个人绝对路径的私有值请写入 config/settings.local.json（已在 .gitignore 中排除）。",
+
+  "ue": {
+    "_note": "Phase 0 环境检测后填写；engine_root 指向含 Engine/Binaries 的根目录",
+    "engine_root": "",
+    "editor_exe": "",
+    "cmd_exe": "",
+    "project_file": ""
+  },
+
+  "ffmpeg": {
+    "_note": "指向 ffmpeg.exe / ffprobe.exe 所在目录中的可执行文件",
+    "ffmpeg_exe": "",
+    "ffprobe_exe": ""
+  },
+
+  "render": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 60,
+    "codec": "libx264",
+    "pix_fmt": "yuv420p",
+    "crf": 18,
+    "movflags": "+faststart",
+    "playback_speed": 1.0,
+    "capture_source": "FinalColorLDR",
+    "anti_aliasing": true
+  },
+
+  "output": {
+    "dir": "runtime/output",
+    "skip_existing": true,
+    "on_name_conflict": "rename",
+    "name_conflict_suffix": "_v{index}"
+  },
+
+  "temp": {
+    "dir": "runtime/temp",
+    "keep_png_on_failure": true
+  },
+
+  "log": {
+    "dir": "runtime/logs",
+    "level": "INFO"
+  }
+}
