@@ -63,6 +63,45 @@
 - 统一子进程封装（`src/core/procutil.py`），不弹黑窗。
 - 标题下方固定显示当前版本与适配引擎版本。
 
+## 开发库 / 使用库分离
+
+本仓库是**开发库**（源码 + 测试用例 + 诊断脚本 + 打包脚本 + git 历史）。
+给使用者的是**使用库**：一个只含运行必需文件的目录，双击 exe 就能用，
+没有 git、没有测试用例、没有诊断脚本，也不会被误改源码。
+
+```bat
+python scripts/build_exe.py       :: 1. 打包 exe（必须用带 tkinter 的解释器）
+python scripts/build_release.py   :: 2. 生成使用库，默认输出到 ..\AS渲染工具
+```
+
+- 使用库内容固定清单：exe + 4 个 scripts + 3 个 src/core + 2 个 ue426 + 3 个 config + `使用说明.md`，
+  清单写在 `scripts/build_release.py` 的 `FILES` 里，加新脚本要同步。
+- 使用库根目录会写 `.release.json` 标记；重建时只清空带标记的目录，`--dst` 打错不会删到别的文件。
+- 更新流程：改源码 → 跑上面两条命令 → 把新的使用库目录整体替换给使用者（或只覆盖 exe + scripts + src）。
+- 使用库里的 `config/settings.local.json` 由首次启动自动生成，重装不会带个人路径。
+
+## 环境要求
+
+| 需要 | 说明 |
+|---|---|
+| Windows 10 / 11 | 依赖 `tasklist` / `taskkill` 管理编辑器进程 |
+| UE 4.26 / 4.27 编辑器 | 工程需开启 **Python Editor Script Plugin**、**Editor Scripting Utilities**，且 `DefaultEngine.ini` 里 `bRemoteExecution=True` |
+| FFmpeg + ffprobe | 编码与时长校验，需带 libx264，两者必须同一发行版 |
+| Python 3.11（**必须带 tkinter**）+ 无第三方包 | 只在跑源码版或自己打包时需要；全部标准库，没有 requirements.txt |
+
+仓库里**不含** `AS渲染工具.exe`（10 MB 二进制不入库）。拉下来有两种用法：
+
+- **有 exe**：把 `AS渲染工具.exe` 放到仓库根目录，双击即用（exe 会读同级 `scripts/`、`config/`、`src/`，所以必须和源码放一起，不能单独挪走）。
+- **没 exe**：装好带 tkinter 的 Python，双击 `AS渲染工具.bat` 源码启动。
+
+## 首次使用（3 步）
+
+1. **先启动一次工具**。它会发现没有 `config/settings.local.json`，自动从 `config/settings.local.example.json` 复制一份（路径全空），提示行红字列出还缺哪几项。
+2. **填 4 个路径** 到 `config/settings.local.json`：`ue.engine_root`、`ue.project_file`、`ffmpeg.ffmpeg_exe`、`ffmpeg.ffprobe_exe`（其余保持默认即可；`python_exe` 只有用 `.bat` 启动才需要）。
+3. **重启工具** → 在 UE 里选好 AS → 点「读取选中 AS」。
+
+`settings.local.json` 已在 `.gitignore` 里，填了个人路径也不会被提交。
+
 ## 快速开始
 
 1. 打开 UE 编辑器并加载工程（`RED.uproject`）。
@@ -104,6 +143,7 @@ runtime/                临时帧、缩略图池、日志（整目录不入库�
 | 文件 | 用途 | 入库 |
 |---|---|---|
 | `config/settings.json` | 模板，路径一律留空 | 是 |
+| `config/settings.local.example.json` | 首次使用自动复制的模板（入库，路径留空） | 是 |
 | `config/settings.local.json` | 本机实际路径（Python、UE、FFmpeg） | 否 |
 | `config/camera_presets.json` | 机位预设，改完重启工具生效 | 是 |
 

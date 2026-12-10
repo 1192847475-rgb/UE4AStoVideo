@@ -196,6 +196,7 @@ class App:
         clean_thumb_cache()          # 上次没关干净（崩溃/强杀）的缩略图，这里收掉
         self.tasks = []
         self.job = ""
+        self.cfg_missing = []        # 首次使用还没填的必填路径（空 = 可以直接跑）
         self.last_log = 0
         self.render_started = 0.0
         self.done_notified = False   # 批量的"全部完成"提醒只响一次
@@ -256,6 +257,9 @@ class App:
         style.configure("Bg.TFrame", background=BG)
         style.configure("TLabel", background=CARD, foreground="#1f2328")
         style.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=("Microsoft YaHei UI", 9))
+        # 提示行需要变红时切这个样式（ttk 的 style 优先级高于 widget 的 foreground 参数）
+        style.configure("Warn.TLabel", background=CARD, foreground="#d14343",
+                        font=("Microsoft YaHei UI", 9))
         style.configure("BgMuted.TLabel", background=BG, foreground=MUTED, font=("Microsoft YaHei UI", 9))
         style.configure("H1.TLabel", background=CARD, font=("Microsoft YaHei UI", 13, "bold"))
         style.configure("H2.TLabel", background=CARD, font=("Microsoft YaHei UI", 9, "bold"))
@@ -736,10 +740,21 @@ class App:
                  "tip": "固定机位 + 保留根位移 + 90° 广角，正对模型正面（az 0），对齐 Persona 预览"}]
 
     def _load_config(self):
+        # 首次使用（刚 clone 下来）：把示例配置复制成 settings.local.json，
+        # 让它能直接开窗口；缺哪些路径由 hint 明确写出来，不让用户猜
         try:
+            created, miss = gui_server.ensure_local_cfg()
             cfg = gui_server.load_cfg()
-        except Exception:
+        except Exception as exc:
+            self._trace("load config failed: %r" % (exc,))
             return
+        self.cfg_missing = miss
+        if created or miss:
+            what = ("已生成 config/settings.local.json" if created else "配置还没填全")
+            self.task_hint.configure(
+                text="%s —— 请填写：%s" % (what, "、".join(miss)),
+                style="Warn.TLabel")
+            self._trace("first-run cfg created=%s missing=%s" % (created, miss))
         # 输出目录只在用户自己选过之后才回填；首次启动是空的，
         # 且绝不默认到仓库里的 runtime/output —— 渲染产物不该落进 git 工作区
         try:
@@ -780,8 +795,12 @@ class App:
         self.btn_load.state(["!disabled"])
         self.btn_load.configure(text="读取选中 AS")
         if err:
-            self.task_hint.configure(text="读取失败：%s" % err.splitlines()[0][:80])
-            self.set_status("读取失败", "err")
+            first = err.splitlines()[0]
+            is_cfg = first.startswith("还没有填配置")
+            self.task_hint.configure(
+                text=("读取失败：%s" % first[:80]) if not is_cfg else first[:160],
+                style="Warn.TLabel" if is_cfg else "Muted.TLabel")
+            self.set_status("配置没填全" if is_cfg else "读取失败", "err")
             self._play_alert(False)
             self.tasks = []
             self._render_tasks()
@@ -800,14 +819,17 @@ class App:
             parts.append("%d 个 Mesh 材质槽是空的，渲出来是灰模" % len(bare))
         if parts:
             hint += "（" + "；".join(parts) + "）"
-        self.task_hint.configure(text=hint)
+        self.cfg_missing = []
+        self.task_hint.configure(text=hint, style="Muted.TLabel")
         self._render_tasks()
         self.set_status("就绪")
 
     def _render_tasks(self):
         self.tree.delete(*self.tree.get_children())
         if not self.tasks:
-            self.tree.insert("", "end", values=("", "还没有读取 —— 点右上角「读取选中 AS」", "", "", "", ""))
+            tip = ("还没有读取 —— 点右上角「读取选中 AS」" if not getattr(self, "cfg_missing", None)
+                   else "还没有读取 —— 先填 config/settings.local.json 里的路径")
+            self.tree.insert("", "end", values=("", tip, "", "", "", ""))
             return
         for i, t in enumerate(self.tasks, 1):
             ok = t.get("status") == "ready" and t.get("mesh")

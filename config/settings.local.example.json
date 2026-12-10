@@ -1,0 +1,53 @@
+{
+  "_readme": "首次使用：把本文件复制成同目录的 settings.local.json，再把下面三类路径填成本机实际值（其余保持默认即可）。settings.local.json 已被 .gitignore 排除，不会被提交。路径统一用正斜杠 / 或双反斜杠 \\\\。",
+
+  "ue": {
+    "_note": "Engine 根目录 = 含 Engine/Binaries 的这一层；project_file 指向要导出的 .uproject",
+    "engine_root": "",
+    "editor_exe": "",
+    "cmd_exe": "",
+    "project_file": "",
+    "engine_version": "",
+    "python_version": ""
+  },
+
+  "ffmpeg": {
+    "_note": "ffmpeg 与 ffprobe 必须是同一次发行版；缺了这两个编码这一步会失败",
+    "ffmpeg_exe": "",
+    "ffprobe_exe": "",
+    "version": "",
+    "libx264": true
+  },
+
+  "python_exe": "",
+  "_python_note": "仅在用 AS渲染工具.bat 启动源码版时才需要；直接用 exe 可留空",
+
+  "render": {
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "crf": 18,
+    "warmup_ticks": 40
+  },
+
+  "camera": {
+    "az_offset_deg": -90,
+    "align_preview": true,
+    "fov": 90,
+    "margin": 1.6,
+    "backdrop": "on",
+    "backdrop_mat": "lit",
+    "bg_gray": 0.07,
+    "backdrop_image": ""
+  },
+
+  "light": {
+    "key": 7.0,
+    "fill": 2.5,
+    "sky": 1.0,
+    "key_pitch": -35.0,
+    "key_yaw": -25.0,
+    "fill_pitch": 35.0,
+    "fill_yaw": 160.0
+  }
+}

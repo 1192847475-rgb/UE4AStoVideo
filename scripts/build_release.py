@@ -1,0 +1,172 @@
+# -*- coding: utf-8 -*-
+"""把「开发库」里的运行必需文件抽出来，生成一个干净的使用版目录。
+
+开发库（本仓库）留着源码、测试用例、诊断脚本、打包脚本和 git 历史；
+使用版只留 exe + 运行必需的 .py + 配置模板 + 使用说明，双击就能用，
+既不会被误改源码，也不会把内部实现暴露给使用的人。
+
+用法：
+    python scripts/build_release.py                    # 输出到 ../AS渲染工具
+    python scripts/build_release.py --dst H:/Tools/AS渲染工具
+    python scripts/build_release.py --no-exe           # 只铺文件，exe 另外拷
+
+安全约定：输出目录里写一个 .release.json 当「这是生成目录」的标记。
+重建时只有带这个标记（或空目录）才会被清空，`--dst` 打错不会删到别的东西。
+"""
+import argparse
+import json
+import os
+import shutil
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+VERSION = "V0.3.1"
+MARKER = ".release.json"
+EXE = "AS渲染工具.exe"
+GUIDE = "使用说明.md"
+
+# 运行期真正会用到的文件：多一个不铺，少一个就跑不起来
+FILES = (
+    "scripts/gui_server.py",          # 渲染调度
+    "scripts/run_pipeline.py",        # 批量流水线
+    "scripts/ue_render.py",           # 渲染入口
+    "scripts/ue_remote.py",           # 连 UE 编辑器
+    "src/core/launcher.py",           # 子进程命令行
+    "src/core/mp4_encoder.py",        # ffmpeg 编码
+    "src/core/procutil.py",           # 隐藏子进程黑窗
+    "src/adapters/ue426/render_jobs.py",  # 编辑器内逐帧渲染
+    "src/adapters/ue426/cbx.py",      # 编辑器内读取选中 AS
+    "config/settings.json",           # 默认值模板
+    "config/settings.local.example.json",  # 首次使用自动复制的模板
+    "config/camera_presets.json",     # 机位预设（用户可改）
+)
+
+GUIDE_TEXT = """# AS → MP4 批量导出工具 {version}
+
+开发者：CYEK　适配引擎：UE 4.26 / 4.27
+
+这是**使用版**目录，只包含运行所需的文件。双击 `{exe}` 即可启动。
+
+## 首次使用（3 步）
+
+1. 双击 `{exe}` 启动一次。工具会自动生成 `config/settings.local.json`，
+   顶部红字会列出还缺哪几项。
+2. 用记事本打开 `config/settings.local.json`，填这 4 个路径：
+
+   - `ue.engine_root`：UE 引擎根目录（含 `Engine/Binaries` 的那一层）
+   - `ue.project_file`：要导出动画的 `.uproject`
+   - `ffmpeg.ffmpeg_exe`：ffmpeg.exe
+   - `ffmpeg.ffprobe_exe`：ffprobe.exe
+
+   路径用正斜杠写，例如 `"C:/UE/Engine"`。
+3. 关掉工具重新打开 → 在 UE 里 Ctrl 多选 AS → 点「读取选中 AS」。
+
+## 日常使用
+
+1. 打开 UE 编辑器并加载工程（渲染期间**不要最小化**编辑器，后台会掉帧）。
+2. 在 Content Browser 里 Ctrl 多选 Animation Sequence。
+3. 启动本工具 → 「读取选中 AS」→ 需要换模型的点 Mesh 列「选择」→ 选机位预设。
+4. 选输出目录 → 「开始渲染」。边渲边出片，中断按钮随时可停。
+
+## 目录说明
+
+```
+{exe}            主程序
+使用说明.md       本文件
+config/          配置（settings.local.json 是你要填的本机路径）
+scripts/         渲染流程（exe 会在子进程里调用，不要删）
+src/             与 UE 通信的实现（同上，不要删）
+runtime/         临时帧与日志，自动生成，可以随时删
+```
+
+## 常见问题
+
+- **读不到 AS**：确认编辑器已打开、工程已加载；确认 `settings.local.json` 里
+  `ue.engine_root` 和 `ue.project_file` 填对；工程需要开启 Python Editor Script Plugin
+  与 Editor Scripting Utilities。
+- **画面全黑**：多为 ffmpeg 路径错或编辑器被最小化。
+- **渲出来是灰模**：该角色 Mesh 的材质槽本身是空的（资产问题）。
+- **想换机位预设**：改 `config/camera_presets.json`，重启工具生效。
+
+版本 {version} · 生成时间 {date}
+"""
+
+
+def die(msg):
+    sys.stderr.write(msg + "\n")
+    return 2
+
+
+def prepare_dst(dst):
+    """只在「空目录」或「上次生成的目录」上动手，其余一律拒绝"""
+    if not os.path.isdir(dst):
+        os.makedirs(dst)
+        return
+    entries = [n for n in os.listdir(dst)]
+    if not entries:
+        return
+    if not os.path.isfile(os.path.join(dst, MARKER)):
+        raise SystemExit(
+            "拒绝清空 %s：它不是本脚本生成的目录（缺 %s）。\n"
+            "换一个空目录，或手工删掉后重跑。" % (dst, MARKER))
+    for name in entries:
+        p = os.path.join(dst, name)
+        if os.path.isdir(p) and not os.path.islink(p):
+            shutil.rmtree(p)
+        else:
+            os.remove(p)
+
+
+def main(argv):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dst", default=os.path.join(os.path.dirname(ROOT), "AS渲染工具"))
+    ap.add_argument("--no-exe", action="store_true", help="不拷 exe（只铺运行文件）")
+    a = ap.parse_args(argv)
+
+    dst = os.path.abspath(a.dst)
+    if dst.rstrip("\\/").lower() == ROOT.rstrip("\\/").lower():
+        return die("输出目录不能是开发库本身")
+
+    src_exe = os.path.join(ROOT, EXE)
+    if not a.no_exe and not os.path.isfile(src_exe):
+        return die("找不到 %s，先跑 python scripts/build_exe.py 打包" % src_exe)
+
+    prepare_dst(dst)
+    copied, total = [], 0
+    for rel in FILES:
+        src = os.path.join(ROOT, rel.replace("/", os.sep))
+        if not os.path.isfile(src):
+            return die("缺少运行文件: %s" % rel)
+        out = os.path.join(dst, rel.replace("/", os.sep))
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        shutil.copyfile(src, out)
+        copied.append(rel)
+        total += os.path.getsize(out)
+
+    if not a.no_exe:
+        out = os.path.join(dst, EXE)
+        shutil.copyfile(src_exe, out)
+        copied.append(EXE)
+        total += os.path.getsize(out)
+
+    today = time.strftime("%Y-%m-%d")
+    guide = os.path.join(dst, GUIDE)
+    with open(guide, "w", encoding="utf-8") as fh:
+        fh.write(GUIDE_TEXT.format(version=VERSION, exe=EXE, date=today))
+    copied.append(GUIDE)
+
+    with open(os.path.join(dst, MARKER), "w", encoding="utf-8") as fh:
+        json.dump({"version": VERSION, "built_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                   "from": ROOT, "files": copied}, fh, ensure_ascii=False, indent=2)
+
+    print("使用版已生成: %s" % dst)
+    print("  版本 %s，%d 个文件，%.1f MB" % (VERSION, len(copied), total / 1048576.0))
+    print("  不含 git 历史、测试用例、诊断脚本、打包脚本；config/settings.local.json 由首次启动自动生成")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

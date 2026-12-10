@@ -7,6 +7,7 @@
 import json
 import mimetypes
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -113,9 +114,49 @@ TK_PICK_CODE = (
 )
 
 
+LOCAL_CFG = os.path.join(ROOT, "config", "settings.local.json")
+EXAMPLE_CFG = os.path.join(ROOT, "config", "settings.local.example.json")
+
+# 首次使用必须自己填的三类路径：缺了它们渲染跑不起来，但工具本身能开
+REQUIRED_PATHS = (
+    ("ue", "engine_root", "UE 引擎根目录"),
+    ("ue", "project_file", "工程 .uproject"),
+    ("ffmpeg", "ffmpeg_exe", "ffmpeg.exe"),
+    ("ffmpeg", "ffprobe_exe", "ffprobe.exe"),
+)
+
+
 def load_cfg():
-    with open(os.path.join(ROOT, "config", "settings.local.json"), encoding="utf-8") as fh:
+    with open(LOCAL_CFG, encoding="utf-8") as fh:
         return json.load(fh)
+
+
+def missing_paths(cfg=None):
+    """返回还没填的必填路径（中文名 + 配置键），空列表表示可以直接跑"""
+    if cfg is None:
+        cfg = read_json(LOCAL_CFG) or {}
+    miss = []
+    for sect, key, label in REQUIRED_PATHS:
+        val = ((cfg.get(sect) or {}).get(key) or "").strip()
+        if not val:
+            miss.append("%s（%s.%s）" % (label, sect, key))
+    return miss
+
+
+def ensure_local_cfg():
+    """首次使用：把示例配置复制成 settings.local.json，返回 (是否刚创建, 还缺哪些路径)
+
+    只复制一次，不覆盖用户已经填好的文件；复制出来的路径都是空的，
+    工具能正常开窗口，点「读取选中 AS」时才提示去填。
+    """
+    created = False
+    if not os.path.isfile(LOCAL_CFG) and os.path.isfile(EXAMPLE_CFG):
+        try:
+            shutil.copyfile(EXAMPLE_CFG, LOCAL_CFG)
+            created = True
+        except Exception as exc:
+            add_log("生成配置模板失败: %s" % str(exc)[:120])
+    return created, missing_paths()
 
 
 def read_json(path):
@@ -191,6 +232,11 @@ def recent_outputs(out_dir, n=4):
 
 
 def collect_selection():
+    miss = missing_paths()
+    if miss:
+        return None, ("还没有填配置：%s\n\n打开 config/settings.local.json 填上路径"
+                      "（可参照同目录的 settings.local.example.json），存盘后重启工具。"
+                      % "、".join(miss))
     remote = os.path.join(HERE, "ue_remote.py")
     entry = os.path.join(ROOT, "src", "adapters", "ue426", "cbx.py")
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
