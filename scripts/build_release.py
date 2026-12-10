@@ -16,6 +16,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -23,7 +24,25 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
-VERSION = "V0.4.0"
+
+def read_version():
+    """版本号只有一处真源：src/core/version.py（界面也读它）。
+
+    以前这里写死 "V0.4.0"，界面上却是另一处写的，两边一旦漏改就会出现
+    「exe 里显示 V0.3.9、zip 叫 V0.4.0」这种对不上的事。
+    """
+    path = os.path.join(ROOT, "src", "core", "version.py")
+    try:
+        text = open(path, encoding="utf-8").read()
+        m = re.search(r'APP_VERSION\s*=\s*["\']([^"\']+)', text)
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
+    return "V0.0.0"
+
+
+VERSION = read_version()
 MARKER = ".release.json"
 EXE = "UE4AStoVideo.exe"
 GUIDE = "使用说明.md"
@@ -71,6 +90,17 @@ UE4 Animation Sequence → MP4 批量导出　开发者：CYEK　适配引擎：
 2. 在 Content Browser 里 Ctrl 多选 Animation Sequence。
 3. 启动本工具 → 「读取选中 AS」→ 需要换模型的点 Mesh 列「选择」→ 选机位预设。
 4. 选输出目录 → 「开始渲染」。边渲边出片，中断按钮随时可停。
+
+## 检查更新
+
+标题右边的伊蕾娜**点一下就是检查更新**：
+
+- 有新版本 → 弹「检查到新版本 Vx.y.z（当前 Vx.y.y），是否前往下载？」，
+  选「是」会打开 GitHub 的下载页；
+- 已是最新 → 直接告诉你「当前版本已是最新版本」；
+- 查不到（断网、仓库不公开）→ 说明原因，不影响正常使用。
+
+检查只做「比对版本号」，不会自动下载或替换程序。当前版本号也写在窗口标题下方。
 
 ## 目录说明
 

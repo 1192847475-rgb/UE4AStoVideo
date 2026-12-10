@@ -1,11 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
+import glob
 
 
 a = Analysis(
     ['app/desktop_tk.py'],
     pathex=['app', 'scripts', 'src/core'],
     binaries=[],
-    datas=[('config/camera_presets.json', 'config'), ('assets/icon.ico', 'assets')],
+    datas=[('config/camera_presets.json', 'config'), ('assets/icon.ico', 'assets')]
+          + [(p, 'assets') for p in glob.glob('assets/*.gif')],
     hiddenimports=['uuid', 'logging', 'argparse', 're', 'struct', 'select', 'socket', 'threading', 'runpy', 'traceback', 'subprocess', 'json', 'time', 'mimetypes', 'webbrowser', 'http.server', 'urllib.request'],
     hookspath=[],
     hooksconfig={},

@@ -88,11 +88,15 @@ import shutil
 import subprocess
 import threading
 import time
+import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import camera_demo
+import gifmeta
 import gui_server
+import update_check
+from version import APP_NAME, APP_VERSION, UPDATE_REPO
 
 FONT = ("Microsoft YaHei UI", 9)
 MONO = ("Consolas", 9)
@@ -205,6 +209,97 @@ class ToolTip:
             self.tip = None
 
 
+class GifBadge:
+    """标题旁的小动画徽标：自己循环播放，点一下触发回调。
+
+    Tk 只提供「按帧号取图」，帧间隔要自己算（gifmeta.gif_delays），
+    否则统一用 70ms 播，动作快的素材会拖成慢动作。
+    缩放只能用整数倍 subsample —— 徽标位就几十像素高，够用了。
+    """
+
+    def __init__(self, parent, path, bg, height_px=None, on_click=None, tip=""):
+        self.path = path
+        self.frames = []
+        self.delays = []
+        self.index = 0
+        self.job = None
+        self.on_click = on_click
+        self.label = tk.Label(parent, bg=bg, bd=0, highlightthickness=0,
+                              cursor="hand2", takefocus=0)
+        self._load(path, height_px)
+        if self.frames:
+            self.label.configure(image=self.frames[0])
+            if on_click:
+                self.label.bind("<Button-1>", lambda _e: on_click())
+            if tip:
+                ToolTip(self.label, tip)
+
+    def _load(self, path, height_px):
+        if not path or not os.path.isfile(path):
+            return
+        try:
+            _w, h, _n = gifmeta.gif_frames_hint(path)
+        except Exception:
+            h = 0
+        k = 1
+        if height_px and h:
+            k = max(1, int(round(float(h) / float(height_px))))
+        i = 0
+        while i < 2000:
+            try:
+                img = tk.PhotoImage(file=path, format="gif -index %d" % i)
+            except Exception:
+                break
+            if k > 1:
+                try:
+                    img = img.subsample(k, k)
+                except Exception:
+                    pass
+            self.frames.append(img)
+            i += 1
+        delays = gifmeta.gif_delays(path) if self.frames else []
+        if len(delays) != len(self.frames):
+            delays = [70] * len(self.frames)
+        self.delays = delays
+
+    def start(self):
+        if len(self.frames) > 1 and self.job is None:
+            self._tick()
+
+    def _tick(self):
+        if len(self.frames) < 2:
+            return
+        self.index = (self.index + 1) % len(self.frames)
+        try:
+            self.label.configure(image=self.frames[self.index])
+        except Exception:
+            return
+        self.job = self.label.after(self.delays[self.index], self._tick)
+
+    def stop(self):
+        if self.job is not None:
+            try:
+                self.label.after_cancel(self.job)
+            except Exception:
+                pass
+            self.job = None
+
+    def set_cursor(self, cursor):
+        try:
+            self.label.configure(cursor=cursor)
+        except Exception:
+            pass
+
+
+def _asset_file(name):
+    """素材查找：exe 内打包的那份优先，其次程序旁 assets/。"""
+    for base in (BUNDLE, ROOT):
+        path = os.path.join(base, "assets", name)
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -220,6 +315,10 @@ class App:
         self.last_alert_at = 0.0
         self.ready_count = 0
         self.blink_job = None
+        self.badge = None            # 标题旁的更新小动画（没有素材时为 None）
+        self._update_busy = False
+        self._tour_badge = None      # 流程演示时右下角的翻书动画
+        self._tour_card = None
         self.bad_log = []            # 标红行：(时间, 文本)，用于导出问题日志
         self.warn_log = []
         self._tour_job = None
@@ -328,8 +427,24 @@ class App:
         q_all.pack(side="left", padx=(int(7 * self.S), 0))
         ToolTip(q_all, "点一下看整个工具的流程演示\n（读取选中 AS → 选机位 → 选输出目录 → 开始渲染）\n演示会在真实的按钮上逐个框出来，Esc 可随时停止")
         q_all.bind("<Button-1>", lambda _e: self.start_tour())
-        lbl_ver = tk.Label(head, text="Animation Sequence → MP4 · UE 4.26 / 4.27", bg=BG,
-                           fg=MUTED, font=FONT)
+        # 标题右侧的伊蕾娜：点一下检查更新（有新版才弹下载询问）
+        self.badge = GifBadge(
+            head, _asset_file("update_elaina.gif"), BG,
+            height_px=int(52 * self.S), on_click=self.check_update,
+            tip="点一下检查更新\n当前版本 %s" % APP_VERSION)
+        if self.badge.frames:
+            self.badge.label.grid(row=0, column=1, rowspan=2, sticky="w",
+                                  padx=(int(14 * self.S), 0), pady=(0, int(2 * self.S)))
+            self.badge.start()
+        else:
+            # 没放 GIF 也不能少入口：退化成普通文字按钮
+            self.badge = None
+            self.btn_update = ttk.Button(head, text="检查更新", style="Chip.TButton",
+                                         command=self.check_update)
+            self.btn_update.grid(row=0, column=1, rowspan=2, sticky="w",
+                                 padx=(int(14 * self.S), 0))
+        lbl_ver = tk.Label(head, text="Animation Sequence → MP4 · UE 4.26 / 4.27 · %s"
+                                     % APP_VERSION, bg=BG, fg=MUTED, font=FONT)
         lbl_ver.grid(row=1, column=0, sticky="w")
         ToolTip(lbl_ver,
                 "适用版本：UE 4.26 / 4.27\n"
@@ -624,6 +739,7 @@ class App:
     def start_tour(self):
         """标题后 ? 的流程演示：在真实控件上逐帧框出四个关键步骤"""
         self._tour_stop()
+        self._tour_mascot_show()
         self._tour_steps = [
             (self.btn_load, "读取选中 AS",
              "在 Content Browser 里 Ctrl 多选 Animation Sequence，再点这里。\n"
@@ -729,6 +845,7 @@ class App:
                 pass
         self._tour_job = None
         self._tour_clear()
+        self._tour_mascot_hide()
         try:
             self.root.unbind("<Escape>")
         except Exception:
@@ -737,6 +854,51 @@ class App:
             self.set_status("演示结束 · 有不懂的地方点参数旁的 ? 看动画", "ok")
         elif self._tour_i >= 0:
             self.set_status("就绪")
+
+    # ------------------------------------------------------------ 演示里的小动画
+    def _tour_mascot_show(self):
+        """流程演示时右下角出现「翻书」动画：纯装饰，不拦点击，演示结束即收掉。
+
+        四步演示每步只讲一句话，右边空着也是空着；放张翻书的图，
+        正好对上「一边看教程一边翻手册」的感觉。
+        素材没有就安静跳过，不影响演示本身。
+        """
+        self._tour_mascot_hide()
+        path = _asset_file("tutorial_flipbook.gif")
+        if not path:
+            return
+        card = tk.Frame(self.root, bg=CARD, bd=0,
+                        highlightbackground=LINE, highlightthickness=1)
+        badge = GifBadge(card, path, CARD, height_px=int(96 * self.S))
+        if not badge.frames:
+            card.destroy()
+            return
+        pad = int(8 * self.S)
+        badge.label.pack(padx=pad, pady=(pad, int(2 * self.S)))
+        tk.Label(card, text="边看边翻书", bg=CARD, fg=MUTED,
+                 font=("Microsoft YaHei UI", 8)).pack(padx=pad, pady=(0, int(6 * self.S)))
+        card.update_idletasks()
+        w, h = card.winfo_reqwidth(), card.winfo_reqheight()
+        x = max(8, self.root.winfo_width() - w - int(18 * self.S))
+        y = max(8, self.root.winfo_height() - h - int(56 * self.S))
+        card.place(x=x, y=y)
+        card.lift()
+        self._tour_card = card
+        self._tour_badge = badge
+        badge.start()
+
+    def _tour_mascot_hide(self):
+        badge = getattr(self, "_tour_badge", None)
+        if badge is not None:
+            badge.stop()
+            self._tour_badge = None
+        card = getattr(self, "_tour_card", None)
+        if card is not None:
+            try:
+                card.destroy()
+            except Exception:
+                pass
+            self._tour_card = None
 
     # ------------------------------------------------------------ 数据
     def _load_presets(self):
@@ -2192,6 +2354,73 @@ class App:
                     pass
 
         tick()
+
+    # ------------------------------------------------------------ 检查更新
+    def _update_token(self):
+        """私有仓库自用时的 token：只从本机 settings.local.json 读，绝不进 exe。"""
+        try:
+            cfg = gui_server.read_json(gui_server.LOCAL_CFG) or {}
+            return str(((cfg.get("update") or {}).get("token") or "")).strip()
+        except Exception:
+            return ""
+
+    def check_update(self):
+        """点标题旁的小图触发。查完再弹窗，网络请求绝不能卡住界面线程。"""
+        if getattr(self, "_update_busy", False):
+            return
+        self._update_busy = True
+        if self.badge is not None:
+            self.badge.set_cursor("watch")
+        try:
+            self.root.configure(cursor="watch")
+        except Exception:
+            pass
+        token = self._update_token()
+
+        def work():
+            rel, err = None, ""
+            try:
+                rel = update_check.check(token=token) if token else update_check.check()
+            except update_check.UpdateError as exc:
+                err = str(exc)
+            except Exception as exc:                     # noqa: BLE001
+                err = "检查更新失败：%s" % exc
+            try:
+                self.root.after(0, lambda: self._update_done(rel, err))
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_done(self, rel, err):
+        self._update_busy = False
+        try:
+            self.root.configure(cursor="")
+        except Exception:
+            pass
+        if self.badge is not None:
+            self.badge.set_cursor("hand2")
+        if err:
+            messagebox.showwarning(
+                "检查更新失败",
+                "%s\n\n也可以手动打开发布页：\nhttps://github.com/%s/releases"
+                % (err, UPDATE_REPO), parent=self.root)
+            return
+        if rel.get("has_update"):
+            notes = (rel.get("notes") or "").strip()
+            if len(notes) > 600:
+                notes = notes[:600] + "…"
+            msg = "检查到新版本 %s（当前 %s）。\n\n是否前往下载？" % (rel["version"], APP_VERSION)
+            if notes:
+                msg += "\n\n" + notes
+            if messagebox.askyesno("发现新版本", msg, parent=self.root):
+                try:
+                    webbrowser.open(rel["url"])
+                except Exception:
+                    pass
+            return
+        messagebox.showinfo("已是最新版本",
+                            "当前 %s 已是最新版本。" % APP_VERSION, parent=self.root)
 
     def _poll(self):
         try:
