@@ -5,6 +5,8 @@
 """
 import json
 import os
+
+import procutil
 import subprocess
 
 
@@ -23,7 +25,7 @@ def encode(frames_dir, out_mp4, ffmpeg, fps=60.0, crf=18, pattern="frame_%06d.pn
         "-movflags", "+faststart",
         out_mp4.replace("\\", "/"),
     ]
-    r = subprocess.run(cmd, capture_output=True)
+    r = procutil.run(cmd, capture_output=True)
     err = (r.stderr or b"").decode("utf-8", "replace")
     ok = os.path.isfile(out_mp4) and os.path.getsize(out_mp4) > 2048
     return ok, err[-800:], cmd
@@ -36,7 +38,7 @@ def probe(mp4, ffprobe):
         "-show_entries", "format=duration,size",
         "-of", "json", mp4.replace("\\", "/"),
     ]
-    r = subprocess.run(cmd, capture_output=True)
+    r = procutil.run(cmd, capture_output=True)
     try:
         d = json.loads((r.stdout or b"{}").decode("utf-8", "replace"))
         st = (d.get("streams") or [{}])[0]

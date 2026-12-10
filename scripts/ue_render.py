@@ -31,6 +31,7 @@ ENTRY = os.path.join(ROOT, "src", "adapters", "ue426", "render_jobs.py")
 REMOTE = os.path.join(ROOT, "scripts", "ue_remote.py")
 
 sys.path.insert(0, os.path.join(ROOT, "src", "core"))
+import procutil  # noqa: E402
 from launcher import script_cmd  # noqa: E402
 
 
@@ -62,7 +63,7 @@ def detect_bbox(png, ff):
            "-vf", "cropdetect=limit=12:round=2:skip=0",
            "-f", "null", "-"]
     try:
-        r = subprocess.run(cmd, capture_output=True)
+        r = procutil.run(cmd, capture_output=True)
         txt = (r.stderr or b"").decode("utf-8", "replace")
         hits = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", txt)
         if hits:
@@ -98,7 +99,7 @@ def frame_psnr(a, b, ff):
     cmd = [ff, "-hide_banner", "-v", "info", "-i", a, "-i", b,
            "-lavfi", "psnr", "-f", "null", "-"]
     try:
-        r = subprocess.run(cmd, capture_output=True)
+        r = procutil.run(cmd, capture_output=True)
         txt = (r.stderr or b"").decode("utf-8", "replace")
         m = re.findall(r"average:(inf|[\d.]+)", txt)
         if m:
@@ -142,7 +143,7 @@ def run_pass(cmd, timeout, label):
 
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
-    r = subprocess.run(script_cmd(REMOTE, ["--file", ENTRY.replace("\\", "/")]),
+    r = procutil.run(script_cmd(REMOTE, ["--file", ENTRY.replace("\\", "/")]),
                        capture_output=True, env=env)
     out = (r.stdout or b"").decode("utf-8", "replace")
     if "成功: True" not in out and "成功: True" not in (r.stdout or b"").decode("mbcs", "replace"):
@@ -193,20 +194,52 @@ def main():
     ap.add_argument("--task-limit", type=int, default=0)
     ap.add_argument("--material", default="asset", choices=["asset", "default"])
     ap.add_argument("--warmup", type=int, default=60)
-    ap.add_argument("--fov", type=float, default=45.0)
-    ap.add_argument("--az", type=float, default=-30.0,
-                    help="方位角（度），相对模型正面：0=正对正面，90=侧面，180=背面")
+    ap.add_argument("--scan-samples", dest="scan_samples", type=int, default=16,
+                    help="包围盒采样点数：整段渲染 16，单帧预览 2")
+    ap.add_argument("--start-sec", dest="start_sec", type=float, default=0.0,
+                    help="起始时间偏移（秒）：单帧预览取中段姿势，避开 T-pose 过渡帧")
+    ap.add_argument("--fov", type=float, default=90.0,
+                    help="视野角（度）。90 = 编辑器视口/Persona 预览的默认广角")
+    ap.add_argument("--az", type=float, default=0.0,
+                    help="方位角（度），相对模型正面：0=正对正面（默认），90=侧面，180=背面")
     ap.add_argument("--az-offset", dest="az_offset", type=float, default=-90.0,
                     help="模型正面相对 -X 的水平偏移（度）。当前资产正面朝 +Y，取 -90")
     ap.add_argument("--el", type=float, default=8.0, help="仰角（度）")
-    ap.add_argument("--margin", type=float, default=1.4,
+    ap.add_argument("--margin", type=float, default=1.6,
                     help="构图留白倍率，越大画面越远")
     ap.add_argument("--follow-camera", dest="follow_camera", action="store_true",
                     default=False, help="逐帧跟随角色（默认固定机位）")
-    ap.add_argument("--raw-motion", dest="lock_actor", action="store_false", default=True,
-                    help="保留根位移（角色会在固定画面里跑动），默认把角色锁在原地")
+    ap.add_argument("--raw-motion", dest="lock_actor", action="store_false", default=False,
+                    help="保留根位移（默认已开启，与 Persona 预览一致）")
+    ap.add_argument("--inplace", dest="lock_actor", action="store_true",
+                    help="把角色锁在原地表演（根位移被抵消）")
     ap.add_argument("--light-scale", type=float, default=1.0,
                     help="灯光强度倍率，画面过曝时调小")
+    ap.add_argument("--light-key", type=float, default=7.0, help="主光强度")
+    ap.add_argument("--light-fill", type=float, default=2.5, help="补光强度")
+    ap.add_argument("--light-sky", type=float, default=1.0, help="天光强度")
+    ap.add_argument("--light-key-pitch", type=float, default=-35.0, help="主光俯仰角")
+    ap.add_argument("--light-key-yaw", type=float, default=-25.0, help="主光水平角")
+    ap.add_argument("--light-fill-pitch", type=float, default=35.0, help="补光俯仰角")
+    ap.add_argument("--light-fill-yaw", type=float, default=160.0, help="补光水平角")
+    ap.add_argument("--bg-gray", type=float, default=0.07,
+                    help="背景灰度（直接写 8bit，0.29 ≈ #4a4a4a，接近 Persona 预览底色）")
+    ap.add_argument("--aa", default="taa", choices=["taa", "none"],
+                    help="抗锯齿：taa 与 Persona 预览一致，none 关闭")
+    ap.add_argument("--backdrop", default="on", choices=["on", "off"],
+                    help="背板：on 加一块背景（纯色或贴图），off 关闭（背景为纯黑）")
+    ap.add_argument("--backdrop-mat", dest="backdrop_mat", default="lit",
+                    choices=["lit", "emissive"],
+                    help="背板材质：lit 受光（默认，曝光与角色一致），emissive 自发光")
+    ap.add_argument("--backdrop-image", dest="backdrop_image", default="",
+                    help="背景贴图：引擎里的 Texture2D 资产路径（/Game/... 或 /Engine/...）")
+    ap.add_argument("--exposure-mode", dest="exposure_mode", default="manual",
+                    choices=["manual", "auto"],
+                    help="曝光：manual 固定曝光（默认，背景变亮时角色才不会被压黑）")
+    ap.add_argument("--exposure-ev", dest="exposure_ev", type=float, default=0.0,
+                    help="曝光 EV 补偿，越大越亮")
+    ap.add_argument("--exposure-lock", dest="exposure_lock", type=float, default=1.0,
+                    help="锁定曝光的亮度目标（上下限设成同一值），越大越亮")
     ap.add_argument("--auto-fit", dest="auto_fit", action="store_true", default=False)
     ap.add_argument("--no-auto-fit", dest="auto_fit", action="store_false")
     ap.add_argument("--timeout", type=float, default=1800.0)
@@ -242,6 +275,8 @@ def main():
         "task_limit": a.task_limit,
         "material_mode": a.material,
         "warmup_ticks": a.warmup,
+        "scan_samples": a.scan_samples,
+        "start_sec": a.start_sec,
         "fov": a.fov,
         "azimuth_deg": a.az,
         "az_offset_deg": a.az_offset,
@@ -250,6 +285,21 @@ def main():
         "auto_frame": a.follow_camera,
         "lock_actor": a.lock_actor,
         "light_scale": a.light_scale,
+        "light_key": a.light_key,
+        "light_fill": a.light_fill,
+        "light_sky": a.light_sky,
+        "light_key_pitch": a.light_key_pitch,
+        "light_key_yaw": a.light_key_yaw,
+        "light_fill_pitch": a.light_fill_pitch,
+        "light_fill_yaw": a.light_fill_yaw,
+        "bg_gray": a.bg_gray,
+        "aa_method": a.aa,
+        "exposure_mode": a.exposure_mode,
+        "exposure_ev": a.exposure_ev,
+        "exposure_lock": a.exposure_lock,
+        "backdrop": a.backdrop,
+        "backdrop_image": a.backdrop_image,
+        "backdrop_mat": a.backdrop_mat,
     }
     if a.dry_run:
         print("\n[dry-run] command.json:")
@@ -270,6 +320,9 @@ def main():
                           "task_limit": 1, "margin": margin,
                           "warmup_ticks": min(a.warmup, 25)})
             done = run_pass(probe, min(a.timeout, 600), None)
+            if (done or {}).get("phase") == "cancelled":
+                print("!! 已按用户要求中断")
+                return 130
             frames = (done or {}).get("frames") or []
             if not frames:
                 print("  !! 自动构图失败，用当前 margin=%.2f 继续" % margin)
@@ -299,6 +352,12 @@ def main():
     base["margin"] = margin
     done = run_pass(base, a.timeout, "render") or {}
     frames = done.get("frames") or []
+    if done.get("phase") == "cancelled":
+        # 用户点了「中断渲染」：当前任务没渲完，帧不能拿去编码，
+        # 交给 run_pipeline 只出已完成的片，并用独立退出码区分"中断"与"出错"
+        print("\n=== 已中断 ===")
+        print("  已渲帧数: %d（属于被中断的那个任务，不参与编码）" % len(frames))
+        return 130
     print("\n=== 结束 ===")
     print("  阶段: %s   耗时: %ss   帧数: %d"
           % (done.get("phase"), done.get("elapsed"), len(frames)))

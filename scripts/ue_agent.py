@@ -20,6 +20,9 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+sys.path.insert(0, os.path.join(ROOT, "src", "core"))
+import procutil  # noqa: E402
 SETTINGS_LOCAL = os.path.join(ROOT, "config", "settings.local.json")
 AGENT = os.path.join(ROOT, "src", "adapters", "ue426", "agent.py")
 IPC = os.path.join(ROOT, "runtime", "ipc")
@@ -49,7 +52,7 @@ def pid_alive(pid):
     if not pid:
         return False
     try:
-        out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid],
+        out = procutil.run(["tasklist", "/FI", "PID eq %d" % pid],
                              capture_output=True, timeout=20).stdout
         return str(pid) in out.decode("mbcs", "replace")
     except Exception:
@@ -100,7 +103,7 @@ def ensure_started(wait=True, allow_launch=False):
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     os.makedirs(IPC, exist_ok=True)
     fh = open(LOG, "w", encoding="utf-8", errors="replace")
-    proc = subprocess.Popen(args, stdout=fh, stderr=subprocess.STDOUT)
+    proc = procutil.popen(args, stdout=fh, stderr=subprocess.STDOUT)
     print("启动编辑器 PID=%d，等待 Agent 就绪（项目大，约 1-2 分钟）..." % proc.pid)
     if not wait:
         return None
@@ -185,7 +188,7 @@ def print_result(res):
 def stop():
     st = read_status()
     if st and pid_alive(st.get("pid")):
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(st["pid"])], capture_output=True)
+        procutil.run(["taskkill", "/F", "/T", "/PID", str(st["pid"])], capture_output=True)
         print("已结束编辑器 PID %s" % st["pid"])
     else:
         print("没有运行中的 Agent")

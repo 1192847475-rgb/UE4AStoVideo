@@ -35,6 +35,7 @@ DESKTOP = bool(os.environ.get("AS_DESKTOP"))
 
 sys.path.insert(0, os.path.join(BUNDLE, "src", "core"))
 sys.path.insert(0, os.path.join(ROOT, "src", "core"))
+import procutil  # noqa: E402
 from launcher import script_cmd  # noqa: E402
 
 LOG = []
@@ -99,6 +100,7 @@ LOG_LOCK = threading.Lock()
 LOG_LIMIT = 6000
 STATE = {"running": False, "code": None, "started": 0.0, "job": "", "out_dir": ""}
 PROC = None
+STOP_FILE = os.path.join(IPC, "stop.flag")
 
 # 独立进程里跑的目录选择框（避免在 HTTP 线程里动 tkinter）
 TK_PICK_CODE = (
@@ -129,6 +131,16 @@ def add_log(line):
         LOG.append(line)
         if len(LOG) > LOG_LIMIT:
             del LOG[: len(LOG) - LOG_LIMIT]
+
+
+def kill_tree(pid, wait=3.0):
+    """连子进程一起杀：直接 terminate 只杀到 run_pipeline，
+    留在下面的 ffmpeg 会继续占着输出文件，下次渲染就成了"文件被占用"。"""
+    try:
+        procutil.run(["taskkill", "/F", "/T", "/PID", str(int(pid))],
+                     capture_output=True, timeout=wait)
+    except Exception:
+        pass
 
 
 def tail_log():
@@ -183,7 +195,7 @@ def collect_selection():
     entry = os.path.join(ROOT, "src", "adapters", "ue426", "cbx.py")
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     try:
-        r = subprocess.run(script_cmd(remote, ["--file", entry.replace("\\", "/")]),
+        r = procutil.run(script_cmd(remote, ["--file", entry.replace("\\", "/")]),
                            capture_output=True, env=env, timeout=240)
     except subprocess.TimeoutExpired:
         return None, "读取超时：UE 编辑器可能正忙，等一下再试。"
@@ -221,7 +233,7 @@ def pick_dir(initial=""):
     else:
         cmd = [sys.executable, "-c", TK_PICK_CODE]
     try:
-        r = subprocess.run(cmd, capture_output=True, env=env, timeout=300)
+        r = procutil.run(cmd, capture_output=True, env=env, timeout=300)
     except subprocess.TimeoutExpired:
         return "", "选择目录超时"
     out = (r.stdout or b"").decode("utf-8", "replace").strip()
@@ -230,6 +242,30 @@ def pick_dir(initial=""):
         if line and os.path.isdir(line):
             return line, None
     return "", None
+
+
+def request_stop(reason="stop"):
+    """给编辑器里的渲染器写停止标记：当前任务取消，已出的片不受影响。
+
+    渲染器只在 tick 里读这个文件，写完不会立即生效 —— 下一帧就停，
+    所以界面上先说"正在中断"，等进程真的退出再弹汇总。
+    """
+    try:
+        os.makedirs(IPC, exist_ok=True)
+        with open(STOP_FILE, "w", encoding="utf-8") as fh:
+            fh.write(reason)
+        return True
+    except Exception:
+        return False
+
+
+def clear_stop():
+    """上一轮中断留下的标记必须清掉，否则一开渲就被判为"用户中断"。"""
+    try:
+        if os.path.isfile(STOP_FILE):
+            os.remove(STOP_FILE)
+    except Exception:
+        pass
 
 
 def start_render(params):
@@ -268,17 +304,19 @@ def start_render(params):
     cmd += ["--job", job, "--yes",
             "--out", out_dir,
             "--width", str(width), "--height", str(height), "--fps", "%g" % fps,
-            "--az", "%g" % float(params.get("az", 60)),
+            "--az", "%g" % float(params.get("az", 0)),
             "--el", "%g" % float(params.get("el", 8)),
-            "--fov", "%g" % float(params.get("fov", 45)),
-            "--margin", "%g" % float(params.get("margin", 1.4))]
-    if params.get("raw"):
-        cmd.append("--raw-motion")
+            "--fov", "%g" % float(params.get("fov", 90)),
+            "--margin", "%g" % float(params.get("margin", 1.6))]
+    # 默认保留根位移（与 Persona 预览一致）；只有显式选"原地表演"才锁角色
+    if params.get("inplace"):
+        cmd.append("--inplace")
     if params.get("follow"):
         cmd.append("--follow-camera")
 
     with LOG_LOCK:
         LOG.clear()
+    clear_stop()          # 上一轮「中断」留下的标记不能带进这一轮
     add_log("$ " + " ".join(cmd[1:]))
     add_log("")
     STATE["running"] = True
@@ -289,7 +327,7 @@ def start_render(params):
     # PYTHONUNBUFFERED：不设的话管道里的 print 会攒到进程结束才吐，
     # 界面上日志区一直空着，看起来像卡死
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
-    PROC = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE,
+    PROC = procutil.popen(cmd, cwd=ROOT, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, env=env)
     threading.Thread(target=pump, args=(PROC, out_dir), daemon=True).start()
     return True, "已开始渲染 %d 个 AS" % len(ready)

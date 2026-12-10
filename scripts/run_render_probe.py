@@ -22,6 +22,9 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+sys.path.insert(0, os.path.join(ROOT, "src", "core"))
+import procutil  # noqa: E402
 SETTINGS_LOCAL = os.path.join(ROOT, "config", "settings.local.json")
 PROBE = os.path.join(ROOT, "src", "adapters", "ue426", "probe_render.py")
 OUT_DIR = os.path.join(ROOT, "runtime", "temp", "render_probe")
@@ -73,7 +76,7 @@ def grab_screen(cfg, tag):
     cmd = [ff, "-y", "-v", "error", "-f", "gdigrab", "-i", "desktop",
            "-frames:v", "1", out]
     try:
-        subprocess.run(cmd, capture_output=True, timeout=30)
+        procutil.run(cmd, capture_output=True, timeout=30)
         if os.path.isfile(out):
             print("  已抓屏: %s" % out)
             return out
@@ -105,7 +108,7 @@ def launch(cfg):
     print("\n注意：会弹出一个 960x540 的 UE 编辑器窗口，跑完会自动被结束。\n")
 
     fh = open(STDOUT_LOG, "w", encoding="utf-8", errors="replace")
-    proc = subprocess.Popen(args, stdout=fh, stderr=subprocess.STDOUT)
+    proc = procutil.popen(args, stdout=fh, stderr=subprocess.STDOUT)
     print("  PID = %s" % proc.pid)
 
     t0 = time.time()
@@ -135,7 +138,7 @@ def launch(cfg):
 
     # 强制结束：不给它任何保存机会
     if proc.poll() is None:
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+        procutil.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                        capture_output=True)
         print("  已强制结束进程树")
     fh.close()
@@ -148,7 +151,7 @@ def frame_luma(cfg, png_path):
     ff = cfg["ffmpeg"]["ffmpeg_exe"]
     cmd = [ff, "-v", "error", "-i", png_path, "-vf", "format=gray", "-f", "rawvideo", "-"]
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=60)
+        r = procutil.run(cmd, capture_output=True, timeout=60)
         data = r.stdout
         if data:
             return sum(data) / float(len(data))

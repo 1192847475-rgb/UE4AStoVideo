@@ -3,7 +3,7 @@
 
 a = Analysis(
     ['app/desktop_tk.py'],
-    pathex=['scripts', 'src/core'],
+    pathex=['app', 'scripts', 'src/core'],
     binaries=[],
     datas=[('config/camera_presets.json', 'config')],
     hiddenimports=['uuid', 'logging', 'argparse', 're', 'struct', 'select', 'socket', 'threading', 'runpy', 'traceback', 'subprocess', 'json', 'time', 'mimetypes', 'webbrowser', 'http.server', 'urllib.request'],

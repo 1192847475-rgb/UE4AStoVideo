@@ -54,7 +54,12 @@ STATUS_FILE = os.path.join(IPC, "status.json")
 DONE_FILE = os.path.join(IPC, "done.json")
 STOP_FILE = os.path.join(IPC, "stop.flag")
 
-STAGE_OFFSET = unreal.Vector(0.0, 0.0, -300000.0)
+# 舞台放在世界原点附近：Persona 预览也是以原点为基准，远离原点会放大浮点误差、
+# 并让部分后处理/阴影行为与预览不一致。对象靠 label 前缀识别，不靠位置。
+STAGE_OFFSET = unreal.Vector(0.0, 0.0, 0.0)
+STAGE_PREFIX = "ASBX_STAGE"
+# 历史版本把舞台放在 z=-300000，purge 时一并清掉旧残留
+LEGACY_STAGE_Z = -250000.0
 DEFAULT_MATERIAL = "/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"
 
 # 方位角语义：0 = 相机正对模型正面。模型资产的"正面"未必是 -X，
@@ -78,15 +83,24 @@ def num(cmd, key, default):
         return float(default)
 
 
-def az_radians(cmd, default=-30.0):
+def az_radians(cmd, default=0.0):
     return math.radians(num(cmd, "azimuth_deg", default) + num(cmd, "az_offset_deg", AZ_OFFSET_DEFAULT))
 
 _state = {"handle": None}
 _CB = None  # 保留回调引用，防止被 GC
 
 
+TRACE_FILE = os.path.join(ROOT, "runtime", "logs", "ue_trace.log")
+
+
 def log(msg):
     unreal.log("[ASBX-R] %s" % msg)
+    # 同时落盘一份：UE 日志在终端里看不到，排查机位/背板这类问题时很费劲
+    try:
+        with open(TRACE_FILE, "a", encoding="utf-8") as fh:
+            fh.write("%s\n" % msg)
+    except Exception:
+        pass
 
 
 def warn(msg):
@@ -195,6 +209,12 @@ class Renderer(object):
             actor = unreal.EditorLevelLibrary.spawn_actor_from_class(cls, loc, rot)
         if actor is None:
             raise RuntimeError("spawn failed: %s" % cls)
+        # 打 label 前缀：舞台挪到原点后不能再靠 z 坐标识别自己放的对象，
+        # 只清理带这个前缀的 actor，绝不会误删用户关卡里的东西。
+        try:
+            actor.set_actor_label("%s_%s" % (STAGE_PREFIX, cls.__name__))
+        except Exception:
+            pass
         self.actors.append(actor)
         return actor
 
@@ -224,6 +244,14 @@ class Renderer(object):
             raise RuntimeError("skeletal mesh component not found")
         self.mesh_comp = comp
         comp.set_skeletal_mesh(mesh)
+        # 角色不投影：背板就贴在他身后几十厘米处，一投影就在背景上多出一团
+        # 黑色人形，非常容易被误认为"画面里有两个模型"。原地表演场景里没有
+        # 其他物体承影，关掉后只损失一点自阴影。
+        for prop, val in (("cast_shadow", False), ("cast_dynamic_shadow", False)):
+            try:
+                comp.set_editor_property(prop, val)
+            except Exception:
+                pass
 
         if self.cmd.get("material_mode") == "default":
             try:
@@ -284,33 +312,38 @@ class Renderer(object):
             pass
         self._dbg("build")
 
-        # 灯光：主光 + 补光 + 天光
-        ls = float(self.cmd.get("light_scale") or 1.0)
+        # 灯光：主光 + 补光 + 天光。强度与方向都可从配置覆盖（对齐 Persona 预览时要调）。
+        ls = num(self.cmd, "light_scale", 1.0)
+        key_i = num(self.cmd, "light_key", 7.0) * ls
+        fill_i = num(self.cmd, "light_fill", 2.5) * ls
+        sky_i = num(self.cmd, "light_sky", 1.0) * ls
         key = self.spawn(unreal.DirectionalLight, STAGE_OFFSET,
-                         unreal.Rotator(0, -35, -25))
+                         unreal.Rotator(0, num(self.cmd, "light_key_pitch", -35.0),
+                                        num(self.cmd, "light_key_yaw", -25.0)))
         try:
             kc = key.get_component_by_class(unreal.DirectionalLightComponent)
             kc.set_mobility(unreal.ComponentMobility.MOVABLE)
-            kc.set_intensity(7.0 * ls)
+            kc.set_intensity(key_i)
         except Exception as exc:
             warn("key light tune failed: %s" % str(exc)[:100])
         fill = self.spawn(unreal.DirectionalLight, STAGE_OFFSET,
-                          unreal.Rotator(0, 35, 160))
+                          unreal.Rotator(0, num(self.cmd, "light_fill_pitch", 35.0),
+                                         num(self.cmd, "light_fill_yaw", 160.0)))
         try:
             fc = fill.get_component_by_class(unreal.DirectionalLightComponent)
             fc.set_mobility(unreal.ComponentMobility.MOVABLE)
-            fc.set_intensity(2.5 * ls)
+            fc.set_intensity(fill_i)
         except Exception:
             pass
         sky = self.spawn(unreal.SkyLight, STAGE_OFFSET)
         try:
             sc = sky.get_component_by_class(unreal.SkyLightComponent)
             sc.set_mobility(unreal.ComponentMobility.MOVABLE)
-            sc.set_intensity(1.0 * ls)
+            sc.set_intensity(sky_i)
         except Exception as exc:
             warn("sky light tune failed: %s" % str(exc)[:100])
         log("lights: scale=%.3f key=%.2f fill=%.2f sky=%.2f"
-            % (ls, 7.0 * ls, 2.5 * ls, ls))
+            % (ls, key_i, fill_i, sky_i))
 
         self.mesh = mesh
         self.anim = anim
@@ -410,10 +443,10 @@ class Renderer(object):
         比用轴对齐 extent 估更准：斜向的位移不会被虚高放大，角色也就不会缩得过小。"""
         w = int(num(self.cmd, "width", 640))
         h = int(num(self.cmd, "height", 360))
-        fov = num(self.cmd, "fov", 45.0)
+        fov = num(self.cmd, "fov", 90.0)
         az = az_radians(self.cmd)
         el = math.radians(num(self.cmd, "elevation_deg", 8.0))
-        margin = num(self.cmd, "margin", 1.4)
+        margin = num(self.cmd, "margin", 1.6)
         ca, sa = math.cos(az), math.sin(az)
         ce, se = math.cos(el), math.sin(el)
         f = (ce * ca, ce * sa, -se)          # 相机前向
@@ -439,10 +472,10 @@ class Renderer(object):
         角度对齐 UE 里双击 AS 打开的预览视口（侧前方 3/4、轻微俯视）。"""
         w = int(num(self.cmd, "width", 640))
         h = int(num(self.cmd, "height", 360))
-        fov = num(self.cmd, "fov", 45.0)
+        fov = num(self.cmd, "fov", 90.0)
         az = az_radians(self.cmd)
         el = math.radians(num(self.cmd, "elevation_deg", 8.0))
-        margin = num(self.cmd, "margin", 1.9)
+        margin = num(self.cmd, "margin", 1.6)
         tan_v = math.tan(math.radians(fov * 0.5))
         aspect = float(w) / float(h)
         dist_v = max(extent.z, 1.0) / tan_v
@@ -496,7 +529,7 @@ class Renderer(object):
         """抵消根位移，让角色原地表演（等于 UE 预览视口的效果）。
         相机固定不动，角色也就不会跑出画，可以拉近取景。
         返回 True 表示已贴到目标位置。"""
-        if not self.cmd.get("lock_actor", True) or self.lock_target is None:
+        if not self.cmd.get("lock_actor", False) or self.lock_target is None:
             return True
         try:
             origin, _, _ = self._measure()
@@ -528,7 +561,7 @@ class Renderer(object):
             k = 0 if n < 5 else max(1, int(round(n * 0.1)))
             return v[k] if keep_low else v[n - 1 - k]
 
-        if self.cmd.get("lock_actor", True):
+        if self.cmd.get("lock_actor", False):
             # 角色会被拉回原地表演，画面只需覆盖姿态本身的尺寸
             cx = sorted(b[0] for b in boxes)[len(boxes) // 2]
             cy = sorted(b[1] for b in boxes)[len(boxes) // 2]
@@ -568,14 +601,19 @@ class Renderer(object):
         self.cap_actor.set_actor_rotation(rot, False)
         log("fixed camera: center=(%.1f,%.1f,%.1f) half=(%.1f,%.1f,%.1f) dist=%.1f"
             % (cx, cy, cz, ex, ey, ez, dist))
+        # 机位变了，背板要跟着重摆，否则会露出黑边
+        fov = num(self.cmd, "fov", 90.0)
+        w = int(num(self.cmd, "width", 640))
+        h = int(num(self.cmd, "height", 360))
+        self._spawn_backdrop(loc, rot, origin, dist, fov, float(w) / max(1.0, float(h)))
 
     def setup_camera(self, task):
         w = int(num(self.cmd, "width", 640))
         h = int(num(self.cmd, "height", 360))
-        fov = num(self.cmd, "fov", 40.0)
-        az = az_radians(self.cmd, 0.0)
+        fov = num(self.cmd, "fov", 90.0)
+        az = az_radians(self.cmd)
         el = math.radians(num(self.cmd, "elevation_deg", 10.0))
-        margin = num(self.cmd, "margin", 1.75)
+        margin = num(self.cmd, "margin", 1.6)
 
         origin, extent, src = self._measure()
         tan_v = math.tan(math.radians(fov * 0.5))
@@ -622,14 +660,22 @@ class Renderer(object):
                                         unreal.TextureRenderTargetFormat.RTF_RGBA8)
         except Exception:
             pass
+        # 背景色：RT 的 clear_color 只在显式 ClearRenderTarget 时生效，
+        # capture_scene 会整帧覆盖，所以真正决定背景的是场景里的东西。
+        # 这里仍设一下（对某些清屏路径有用），实际靠 _spawn_backdrop 的背板。
+        bg = num(self.cmd, "bg_gray", 0.07)
         try:
-            self.rt.set_editor_property("clear_color", unreal.LinearColor(0.02, 0.02, 0.03, 1.0))
+            self.rt.set_editor_property("clear_color", unreal.LinearColor(bg, bg, bg * 1.1, 1.0))
         except Exception:
             pass
         cap.set_editor_property("texture_target", self.rt)
 
-        # 不写后处理设置。实测这套引擎里给 SceneCapture 写手动曝光/色彩增益
-        # 会直接把画面压成全黑（RGB 全 0），而默认参数下的自动曝光是正常的。
+        # 抗锯齿：Persona 预览用 TAA，单帧抓取默认是无 AA（边缘发硬）。
+        # 只写 anti_aliasing_method 这一项，绝不碰手动曝光/色彩增益
+        # （实测那些会把画面压成全黑）。
+        self._try_enable_taa(cap)
+
+        self._spawn_backdrop(cam_loc, look, origin, dist, fov, float(w) / float(h))
 
         fps = num(self.cmd, "fps", 60.0)
         if self.duration <= 0:
@@ -643,6 +689,196 @@ class Renderer(object):
         if not os.path.isdir(self.out_dir):
             os.makedirs(self.out_dir)
         self.status()
+
+    def _spawn_backdrop(self, cam_loc, cam_rot, origin, dist, fov, aspect):
+        """在模型背后放一块自发光背板，模拟 Persona 预览的灰色底。
+
+        为什么要这么绕：SceneCaptureComponent2D 没有 background/clear_color 接口，
+        TextureRenderTarget2D 的 clear_color 只在显式 ClearRenderTarget 时生效，
+        capture_scene 会整帧覆盖。想让背景是灰的，只能在场景里摆东西。
+        板子放在相机→模型的延长线上，尺寸按该距离的视野算，所以换方位角也能盖满。
+        """
+        mode = str(self.cmd.get("backdrop") or "on").lower()
+        if mode in ("off", "none", "0", "false"):
+            return
+        # refit 之后相机位置会变，旧的板要先拆掉，否则会叠成好几块
+        if getattr(self, "backdrop_actor", None) is not None:
+            try:
+                self.backdrop_actor.destroy_actor()
+            except Exception:
+                pass
+            try:
+                self.actors.remove(self.backdrop_actor)
+            except ValueError:
+                pass
+            self.backdrop_actor = None
+        try:
+            mesh = unreal.load_asset("/Engine/BasicShapes/Cube.Cube")
+            lit = str(self.cmd.get("backdrop_mat") or "lit").lower() not in (
+                "emissive", "unlit", "glow")
+            if lit:
+                # 受光板：和角色吃同一盏灯、同一次曝光，背景亮度会自然跟随
+                # 角色亮度，不会出现"背景一亮角色就变剪影"的问题。
+                # DefaultMaterial 在这个引擎里显示成世界网格（棋盘），换 BasicShapes
+                # 自带的纯灰材质，才是干净的背景
+                mat = unreal.load_asset(
+                    "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")
+            else:
+                mat = unreal.load_asset(
+                    "/Engine/EngineMaterials/EmissiveMeshMaterial.EmissiveMeshMaterial")
+        except Exception as exc:
+            warn("backdrop load failed: %s" % str(exc)[:100])
+            return
+        if mesh is None:
+            warn("backdrop mesh missing")
+            return
+
+        dx, dy, dz = origin.x - cam_loc.x, origin.y - cam_loc.y, origin.z - cam_loc.z
+        L = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+        plate_dist = max(dist, L) * 1.7
+        px = cam_loc.x + dx / L * plate_dist
+        py = cam_loc.y + dy / L * plate_dist
+        pz = cam_loc.z + dz / L * plate_dist
+        half_w = math.tan(math.radians(fov * 0.5)) * plate_dist * 1.25
+        half_h = half_w / max(aspect, 0.1) * 1.25
+        try:
+            actor = self.spawn(
+                unreal.StaticMeshActor, unreal.Vector(px, py, pz),
+                unreal.MathLibrary.find_look_at_rotation(unreal.Vector(px, py, pz), cam_loc))
+            comp = actor.get_editor_property("static_mesh_component")
+            comp.set_static_mesh(mesh)
+            # 背板只负责"当背景"，绝不能参与光照/阴影：
+            # 主光方向(-35/-25)从相机后上方打来，背板会横在光与模型之间，
+            # 一旦投影就把角色压成纯黑剪影（实测就是这个问题）。
+            for prop, val in (("cast_shadow", False),
+                              ("affect_dynamic_indirect_lighting", False),
+                              ("affect_distance_field_lighting", False),
+                              ("cast_static_shadow", False)):
+                try:
+                    comp.set_editor_property(prop, val)
+                except Exception:
+                    pass
+
+            # 背景材质：统一走 MID。
+            #   lit      -> BasicShapeMaterial（受光，Color/Roughness 可调，不影响曝光）
+            #   emissive -> EmissiveMeshMaterial（UNLIT+ADDITIVE，可挂 LinearColor 贴图）
+            # 绝不直接改 /Engine 里的共享材质资源（会污染整个工程）。
+            g = num(self.cmd, "bg_gray", 0.35 if lit else 0.07)
+            mid = None
+            try:
+                mid = comp.create_dynamic_material_instance(0, mat)
+            except Exception as exc:
+                warn("backdrop MID failed: %s" % str(exc)[:100])
+            if mid is None:
+                try:
+                    comp.set_material(0, mat)
+                except Exception as exc:
+                    warn("backdrop material failed: %s" % str(exc)[:100])
+            else:
+                tex_path = str(self.cmd.get("backdrop_image") or "")
+                tex_ok = False
+                if tex_path:
+                    try:
+                        tex = unreal.load_asset(tex_path)
+                        if tex is not None:
+                            for pname in ("LinearColor", "Texture", "BaseColor"):
+                                try:
+                                    mid.set_texture_parameter_value(pname, tex)
+                                    tex_ok = True
+                                except Exception:
+                                    pass
+                            if tex_ok:
+                                log("backdrop image: %s" % tex_path)
+                            else:
+                                warn("该背景材质没有贴图参数，退回纯色")
+                        else:
+                            warn("backdrop image 不存在: %s" % tex_path)
+                    except Exception as exc:
+                        warn("backdrop image failed: %s" % str(exc)[:120])
+                if not tex_ok:
+                    try:
+                        mid.set_vector_parameter_value(
+                            "Color", unreal.LinearColor(g, g, g, 1.0))
+                    except Exception as exc:
+                        warn("backdrop color failed: %s" % str(exc)[:100])
+                try:
+                    mid.set_scalar_parameter_value("Roughness", 0.95)
+                except Exception:
+                    pass
+                try:
+                    comp.set_material(0, mid)
+                except Exception as exc:
+                    warn("backdrop mid apply failed: %s" % str(exc)[:100])
+                log("backdrop mat=%s gray=%.2f tex=%s"
+                    % ("lit" if lit else "emissive", g, "yes" if tex_ok else "no"))
+            # Cube 是 100cm 边长：X 做成薄片，Y/Z 撑到视野尺寸。
+            # set_actor_scale3d 在某些 4.26 定制版本上静默失败（板子仍是 1m 方块），
+            # 所以依次退到组件的世界/相对缩放。
+            scale = unreal.Vector(0.02, 2.0 * half_w / 100.0, 2.0 * half_h / 100.0)
+            scaled = False
+            last_err = None
+            for setter in (lambda: actor.set_actor_scale3d(scale),
+                           lambda: comp.set_world_scale3d(scale),
+                           lambda: comp.set_relative_scale3d(scale)):
+                try:
+                    setter()
+                    scaled = True
+                    break
+                except Exception as exc:
+                    last_err = exc
+            if not scaled:
+                warn("backdrop scale failed: %s" % str(last_err)[:100])
+            self.backdrop_actor = actor
+            log("backdrop pos=(%.0f,%.0f,%.0f) cam=(%.0f,%.0f,%.0f) origin=(%.0f,%.0f,%.0f)"
+                % (px, py, pz, cam_loc.x, cam_loc.y, cam_loc.z,
+                   origin.x, origin.y, origin.z))
+            log("backdrop: dist=%.0f size=%.0fx%.0f scale=(%.2f,%.2f,%.2f)%s"
+                % (plate_dist, 2.0 * half_w, 2.0 * half_h,
+                   scale.x, scale.y, scale.z, "" if scaled else " (FAILED)"))
+        except Exception as exc:
+            warn("backdrop spawn failed: %s" % str(exc)[:140])
+
+    def _try_enable_taa(self, cap):
+        """一次性写后处理：TAA 抗锯齿 + 固定曝光。
+
+        为什么要固定曝光：SceneCapture 默认走自动/直方图曝光，会把整帧平均亮度
+        往中灰拉。背景一亮（背板），整体曝光就被压低，7 lux 直射光照下的角色
+        直接压成纯黑剪影 —— 这也是"和 Persona 预览不一致"的主因之一。
+
+        只写需要的字段，其余 override 保持 false（整块写后处理曾导致全黑）。
+        """
+        aa_on = True
+        mode = str(self.cmd.get("aa_method") or "taa").lower()
+        if mode in ("none", "off", "0", "false"):
+            aa_on = False
+        exp_mode = str(self.cmd.get("exposure_mode") or "manual").lower()
+        manual = exp_mode not in ("auto", "off", "0", "false")
+        ev = num(self.cmd, "exposure_ev", 0.0)
+        lock = num(self.cmd, "exposure_lock", 1.0)
+        try:
+            pps = cap.get_editor_property("post_process_settings")
+            if aa_on:
+                pps.set_editor_property("anti_aliasing_method",
+                                        unreal.AntiAliasingMethod.AAM_TAA)
+            if manual:
+                # 4.26 的 SceneCapture 上 AEM_MANUAL + bias 实测无效（EV 0/4/8
+                # 输出完全一样），真正能锁住曝光的是把直方图曝光的上下限设成同一值。
+                pps.set_editor_property("override_auto_exposure_method", True)
+                pps.set_editor_property("auto_exposure_method",
+                                        unreal.AutoExposureMethod.AEM_HISTOGRAM)
+                pps.set_editor_property("override_auto_exposure_min_brightness", True)
+                pps.set_editor_property("auto_exposure_min_brightness", lock)
+                pps.set_editor_property("override_auto_exposure_max_brightness", True)
+                pps.set_editor_property("auto_exposure_max_brightness", lock)
+                pps.set_editor_property("override_auto_exposure_bias", True)
+                pps.set_editor_property("auto_exposure_bias", ev)
+            cap.set_editor_property("post_process_settings", pps)
+            log("post: aa=%s exposure=%s EV=%.2f"
+                % ("taa" if aa_on else "off", "manual" if manual else "auto", ev))
+            return True
+        except Exception as exc:
+            warn("后处理设置失败: %s" % str(exc)[:140])
+            return False
 
     def cleanup(self):
         for a in list(self.actors)[::-1]:
@@ -663,9 +899,9 @@ class Renderer(object):
     def purge_stale(self):
         """清掉上一轮留在关卡里的舞台对象。
 
-        STAGE_OFFSET 在 z=-300000（远在地下），所以「z < -250000」的一定是我们放的，
-        不会误删用户自己的场景。历史版本正常结束不调 cleanup，残留的模型停在最后一帧，
-        下一轮就会看到两个模型：一个不动（残留）、一个在动（新建）。
+        舞台现在放在世界原点附近，无法再用坐标区分"自己放的"和"关卡原有的"，
+        因此改为只认 label 前缀 STAGE_PREFIX。额外保留 z < -250000 的旧规则，
+        用于清理历史版本（舞台曾在地下 30 万单位）留下的残留。
         """
         try:
             actors = unreal.EditorLevelLibrary.get_all_level_actors()
@@ -675,15 +911,17 @@ class Renderer(object):
         removed = 0
         for a in actors:
             try:
-                loc = a.get_actor_location()
-            except Exception:
-                continue
-            if loc.z > -250000:
-                continue
-            try:
                 label = a.get_actor_label()
             except Exception:
-                label = "?"
+                label = ""
+            mine = str(label).startswith(STAGE_PREFIX)
+            if not mine:
+                try:
+                    mine = a.get_actor_location().z <= LEGACY_STAGE_Z
+                except Exception:
+                    mine = False
+            if not mine:
+                continue
             done = False
             try:
                 a.destroy_actor()
@@ -696,7 +934,7 @@ class Renderer(object):
                     pass
             if done:
                 removed += 1
-                log("purge 残留: %s z=%.0f" % (label, loc.z))
+                log("purge 残留: %s" % (label or "?"))
         if removed:
             warn("已清理 %d 个上次残留的舞台对象" % removed)
         return removed
@@ -704,7 +942,7 @@ class Renderer(object):
     # ---------- 逐帧 ----------
     def sample_time(self):
         fps = num(self.cmd, "fps", 60.0)
-        t = self.frame_i / fps
+        t = self.frame_i / fps + num(self.cmd, "start_sec", 0.0)
         return min(t, max(0.0, self.duration - 1e-4))
 
     def capture_current(self):

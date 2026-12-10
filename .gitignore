@@ -30,7 +30,16 @@ desktop.ini
 logs/
 *.log
 
+# ===== 一次性调试脚本（做完即删，不入库）=====
+scripts/probe_*.py
+scripts/scratch_*.py
+scripts/_*.py
+runtime/_shot/
+
 # ===== 打包产物（不入库）=====
 build/
 dist/
 *.exe
+*.exe.old
+# 打 exe 用的 PyInstaller 副本（可能是从别的解释器装过来的）
+.buildtools/

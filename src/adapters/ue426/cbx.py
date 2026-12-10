@@ -16,6 +16,7 @@
 """
 import json
 import os
+import re
 import time
 
 import unreal
@@ -125,6 +126,145 @@ def meshes_for_skeleton(skeleton_path):
     return uniq
 
 
+DEFAULT_ROLE = "Ann"      # 项目约定：狼人模式 MVP 结算动画默认挂 Ann
+
+
+def mesh_short(path):
+    """'/Game/X/SK_Ann.SK_Ann' -> 'SK_Ann'"""
+    return str(path or "").split(".")[-1].split("/")[-1]
+
+
+def mesh_base(short):
+    """'SK_Ann_V03_Main' -> 'Ann_V03_Main'"""
+    s = str(short or "")
+    return s[3:] if s.lower().startswith("sk_") else s
+
+
+def role_of(path):
+    """从路径取角色目录名：/Hero/Ann/... 或 /Hero/Ann_V03/... -> 'ann'"""
+    parts = [p for p in str(path or "").replace("\\", "/").split("/") if p]
+    if "Hero" in parts:
+        i = parts.index("Hero")
+        if i + 1 < len(parts):
+            return parts[i + 1].split("_")[0].lower()
+    return ""
+
+
+_MAT_CACHE = {}
+
+
+def material_count(path):
+    """这个 Mesh 有几个材质槽真的挂了材质。
+
+    这是判断「有没有皮」最硬的指标：项目里 SK_Ann / SK_Azhao 的材质槽是 None，
+    直接渲染就是灰模（看起来像"只有骨骼"）；真正带皮的是 *_Retarget 那几份，
+    6 个槽分别挂 Head/Body/Hair/Outfit，颜色才对。
+    返回 -1 表示加载失败。
+    """
+    if path in _MAT_CACHE:
+        return _MAT_CACHE[path]
+    n = -1
+    try:
+        m = unreal.load_asset(path)
+        if m is not None:
+            mats = m.get_editor_property("materials")
+            n = 0
+            for entry in (mats or []):
+                try:
+                    if entry.get_editor_property("material_interface") is not None:
+                        n += 1
+                except Exception:
+                    pass
+    except Exception as exc:
+        warn("material_count failed %s: %s" % (path, str(exc)[:80]))
+    _MAT_CACHE[path] = n
+    return n
+
+
+def role_key(path):
+    """'/Hero/Ann_V03/Ann_V03_Base/...' -> 'ann'；取不到就用 Mesh 名"""
+    parts = [p for p in str(path or "").replace("\\", "/").split("/") if p]
+    name = ""
+    if "Hero" in parts:
+        i = parts.index("Hero")
+        if i + 1 < len(parts):
+            name = parts[i + 1]
+    if not name:
+        name = mesh_base(mesh_short(path))
+    # 目录名是 Ann_V03（大写 V），先转小写再掐版本号，否则匹配不到
+    return re.sub(r"_v\d+$", "", name.lower())
+
+
+def guess_mesh(as_name, candidates, as_path=""):
+    """按 AS 名字找角色，再在「属于这个角色」的 Mesh 里挑材质最全的一个。
+
+    为什么要按材质挑：同角色的几份 Mesh 长得一样但完整度差很多 ——
+      SK_Ann                2 槽全空   -> 灰模
+      SK_Ann_V03_Main       2 槽全空   -> 灰模
+      SK_Ann_V03_Retarget   6 槽全满   -> 正常角色
+    名字最像的那个反而是空壳，所以材质槽数量才是主排序键。
+
+    返回 (mesh_path, 说明)；找不到角色就返回 ("", "")，交给上层标 need_mesh。
+    """
+    if not candidates:
+        return "", ""
+
+    toks = [t.lower() for t in str(as_name or "").split("_")
+            if len(t) >= 2 and t.lower() != "as"]
+    vers = [t for t in toks if re.match(r"^v\d+$", t)]
+    roles = [t for t in toks if not re.match(r"^v\d+$", t)]
+
+    # AS 自己放在哪个角色目录下，比名字更可信：
+    # .../Hero/Ann_V03/Ann_V03_Base/Animation/AS_Ann_Wolf_Mvp
+    if as_path and "/Hero/" in as_path.replace("\\", "/"):
+        r = role_key(as_path)
+        if r and r not in roles:
+            roles.insert(0, r)
+
+    def base(path):
+        return mesh_base(mesh_short(path)).lower()
+
+    group = []
+    for c in candidates:
+        path = c.get("path") or c.get("package") or ""
+        if not path:
+            continue
+        if role_key(path) in roles:
+            group.append(path)
+            continue
+        b = base(path)
+        if any(b == r or b.startswith(r + "_") for r in roles):
+            group.append(path)
+
+    if not group:
+        # 名字里没角色名：按项目习惯默认 Ann；没有 Ann 就不猜，让人工选
+        for c in candidates:
+            path = c.get("path") or ""
+            if role_key(path) == DEFAULT_ROLE.lower() or base(path) == DEFAULT_ROLE.lower():
+                group.append(path)
+
+    if not group:
+        return "", ""
+
+    def rank(path):
+        mc = material_count(path)
+        b = base(path)
+        exact = 0
+        for r in roles:
+            if b == r:
+                exact = 3
+                break
+            if b.startswith(r + "_"):
+                exact = max(exact, 2)
+        ver = 1 if vers and any(v in b for v in vers) else 0
+        # 材质多的优先 -> 名字精确的优先 -> 版本对得上的优先 -> 路径短的优先
+        return (-(mc if mc >= 0 else -1), -exact, -ver, len(path))
+
+    best = sorted(group, key=rank)[0]
+    return best, "%d of %d candidates, %d materials" % (
+        len(group), len(candidates), material_count(best))
+
+
 def describe(asset, index):
     cls = class_name_of(asset)
     path = safe(lambda: asset.get_path_name(), "") or ""
@@ -177,11 +317,28 @@ def describe(asset, index):
         item["mesh"] = candidates[0]["path"]
         item["mesh_source"] = "only_skeletalmesh_of_skeleton"
     elif len(candidates) > 1:
-        item["status"] = "need_mesh"
-        item["notes"].append("%d mesh candidates, pick one" % len(candidates))
+        # 候选各自有几个有效材质槽：界面挑 Mesh 时要靠它分辨「带皮」和「空壳」
+        item["mesh_candidate_materials"] = dict(
+            (c["path"], material_count(c["path"])) for c in candidates)
+        # 共用骨架 + 多角色 Mesh：按 AS 名字猜，猜中直接可用，界面里可改
+        pick, why = guess_mesh(item["as_name"], candidates, item["as_path"])
+        if pick:
+            item["mesh"] = pick
+            item["mesh_source"] = "guessed"
+            print("[ASBX] guess %s -> %s (%s)"
+                  % (item["as_name"], mesh_short(pick), why))
+        else:
+            item["status"] = "need_mesh"
+            item["notes"].append("%d mesh candidates, pick one" % len(candidates))
     else:
         item["status"] = "no_mesh"
         item["notes"].append("no skeletal mesh found for skeleton")
+
+    # 材质槽有效数：0 = 空壳（渲染出来是灰模），界面据此标红
+    if item.get("mesh"):
+        item["mesh_materials"] = material_count(item["mesh"])
+    else:
+        item["mesh_materials"] = 0
 
     return item
 

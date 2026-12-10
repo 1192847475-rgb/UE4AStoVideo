@@ -17,6 +17,9 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+sys.path.insert(0, os.path.join(ROOT, "src", "core"))
+import procutil  # noqa: E402
 SETTINGS_LOCAL = os.path.join(ROOT, "config", "settings.local.json")
 SETTINGS = os.path.join(ROOT, "config", "settings.json")
 PROBE = os.path.join(ROOT, "src", "adapters", "ue426", "probe_env.py")
@@ -57,7 +60,7 @@ def preflight():
 
     # 已有编辑器在跑时提醒（不阻止，只提示）
     try:
-        out = subprocess.run(
+        out = procutil.run(
             ["tasklist", "/FI", "IMAGENAME eq UE4Editor.exe"],
             capture_output=True, timeout=20,
         ).stdout.decode("mbcs", "replace")
@@ -127,7 +130,7 @@ def run_probe(cfg):
     t0 = time.time()
 
     with open(STDOUT_LOG, "w", encoding="utf-8", errors="replace") as fh:
-        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        proc = procutil.popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 env=env)
         for raw in proc.stdout:
             line = raw.decode("mbcs", "replace")
