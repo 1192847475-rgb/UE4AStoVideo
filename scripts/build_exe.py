@@ -154,6 +154,18 @@ def main():
             return 1
 
     print("\n完成: %s  (%.1f MB)" % (dst, size / 1024.0 / 1024.0))
+    # build/ 是分析中间产物，dist/ 是 exe 的副本（真正要的那份已经拷到根目录），
+    # 都留着只是白占 20 多 MB，打完就收掉，下次打包会重建
+    freed = 0
+    for junk in (os.path.join(ROOT, "build"), os.path.join(ROOT, "dist")):
+        try:
+            freed += sum(os.path.getsize(os.path.join(r, f))
+                         for r, _, fs in os.walk(junk) for f in fs)
+            shutil.rmtree(junk, ignore_errors=True)
+        except Exception:
+            pass
+    if freed:
+        print("已清理 build/ dist/，省 %.1f MB（下次打包会重建）" % (freed / 1048576.0))
     if note:
         print(note)
         print("注意：正在运行的那个窗口还是旧代码，关掉重开才会用上新版。")

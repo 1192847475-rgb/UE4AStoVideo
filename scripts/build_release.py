@@ -23,7 +23,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
-VERSION = "V0.3.1"
+VERSION = "V0.3.2"
 MARKER = ".release.json"
 EXE = "AS渲染工具.exe"
 GUIDE = "使用说明.md"

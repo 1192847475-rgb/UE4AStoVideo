@@ -19,6 +19,8 @@
 | v0.1 | 2026-12-09 | 单条 AS → MP4 跑通，批量任务清单 |
 | v0.2 | 2026-12-09 | 原生窗口替代网页壳、方位角/时长/双模型修复、输出目录外置 |
 | **V0.3** | **2026-12-10** | **Mesh 选择面板 + 缩略图池、机位演示动画、中断渲染、批量提示音收敛、启动不抢编辑器** |
+| **V0.3.1** | **2026-12-10** | **首次使用零配置：自动生成 settings.local.json 并列出待填项；开发库/使用库分离** |
+| **V0.3.2** | **2026-12-10** | **双击 `打包发布.bat` 一键打包 + 发布；打包后自动清理中间产物（开发库稳定在 31 MB）** |
 
 ## 主要功能
 
@@ -69,9 +71,16 @@
 给使用者的是**使用库**：一个只含运行必需文件的目录，双击 exe 就能用，
 没有 git、没有测试用例、没有诊断脚本，也不会被误改源码。
 
+**双击仓库根目录的 `打包发布.bat`** 即可，它依次做两件事：
+
+1. `scripts/build_exe.py`：挑一个带 tkinter 的解释器打包 exe，成功后自动清掉 `build/`、`dist/`；
+2. `scripts/build_release.py`：把运行必需文件抽成使用版，默认输出到 `..\AS渲染工具`。
+
+也可以直接用命令行（等价）：
+
 ```bat
-python scripts/build_exe.py       :: 1. 打包 exe（必须用带 tkinter 的解释器）
-python scripts/build_release.py   :: 2. 生成使用库，默认输出到 ..\AS渲染工具
+python scripts\build_exe.py       :: 1. 打包 exe（必须用带 tkinter 的解释器）
+python scripts\build_release.py   :: 2. 生成使用库，默认输出到 ..\AS渲染工具
 ```
 
 - 使用库内容固定清单：exe + 4 个 scripts + 3 个 src/core + 2 个 ue426 + 3 个 config + `使用说明.md`，
@@ -120,6 +129,9 @@ AS渲染工具.bat                  :: 启动窗口（Python 入口）
 ## 目录结构
 
 ```
+打包发布.bat            双击 = 打包 exe + 生成使用库
+AS渲染工具.bat          源码启动窗口（没 exe 时用）
+渲染选中AS.bat          纯控制台批量跑
 app/desktop_tk.py       主界面（tkinter 原生窗口）
 app/camera_demo.py      机位原理演示动画
 app/ui/                 早期网页界面（备用入口，gui_server.py 独立启动时才用）
@@ -130,12 +142,14 @@ scripts/ue_remote.py    连 UE 编辑器（远程执行 Python）
 scripts/ue_agent.py     拉起/结束编辑器进程
 scripts/run_probe.py    诊断：环境探测（读不到 AS 时用）
 scripts/run_render_probe.py 诊断：最小渲染验证（画面全黑时用）
-scripts/build_exe.py    打包 exe（必须用带 tkinter 的解释器）
+scripts/build_exe.py    打包 exe（必须用带 tkinter 的解释器），打完自动清 build/dist
+scripts/build_release.py 生成使用库目录（只含运行必需文件）
 src/core/               与 UE 无关的通用逻辑（编码、子进程、启动）
 src/adapters/ue426/     UE 4.26 实现；换 UE5 只需替换这一层
 config/                 配置（含个人路径的 settings.local.json 不入库）
 docs/                   测试用例与排查手册
 runtime/                临时帧、缩略图池、日志（整目录不入库，删了会自动重建）
+.buildtools/            本机 PyInstaller 副本，打包用，不入库（删了下次打包要联网装）
 ```
 
 ## 配置
