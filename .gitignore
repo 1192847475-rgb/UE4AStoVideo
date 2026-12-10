@@ -43,3 +43,7 @@ dist/
 *.exe.old
 # 打 exe 用的 PyInstaller 副本（可能是从别的解释器装过来的）
 .buildtools/
+
+# ===== 发布产物（zip 走 Releases，不入库）=====
+dist_release/
+*.zip

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""AS 批量渲染 · 桌面窗口（tkinter，纯标准库）
+"""UE4AStoVideo · 桌面窗口（tkinter，纯标准库）
 
 界面结构沿用网页版：任务列表 / 机位预设与参数 / 输出目录 / 日志。
 窗口可任意拉伸，各区域按比例伸缩；参数旁有 ? 悬停说明。
 
-  AS渲染工具.exe                  开窗口
-  AS渲染工具.exe --run <脚本> ...  在打包环境里执行 .py（内部子进程用）
+  UE4AStoVideo.exe                  开窗口
+  UE4AStoVideo.exe --run <脚本> ...  在打包环境里执行 .py（内部子进程用）
 """
 import os
 import re
@@ -15,6 +15,21 @@ FROZEN = bool(getattr(sys, "frozen", False))
 ROOT = os.path.dirname(os.path.abspath(sys.executable)) if FROZEN \
     else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUNDLE = getattr(sys, "_MEIPASS", ROOT)
+
+
+def _icon_file():
+    """窗口图标的路径。
+
+    优先级：exe 内打包的那份（PyInstaller 解包到 _MEIPASS）→ 程序旁边的
+    assets/icon.ico（使用版手工放一份，方便换图标不用重新打包）。
+    都没有就返回空串，窗口用系统默认图标，不报错。
+    """
+    for _b in (BUNDLE, ROOT):
+        _p = os.path.join(_b, "assets", "icon.ico")
+        if os.path.isfile(_p):
+            return _p
+    return ""
+
 for _base in (BUNDLE, ROOT):
     for _sub in ("scripts", "src/core"):
         _p = os.path.join(_base, _sub)
@@ -231,7 +246,7 @@ class App:
         except Exception:
             self.S = 1.0
 
-        root.title("AS 渲染工具")
+        root.title("UE4AStoVideo · AS → MP4")
         gw, gh = int(1180 * self.S), int(840 * self.S)
         gw = min(gw, int(root.winfo_screenwidth() * 0.92))
         gh = min(gh, int(root.winfo_screenheight() * 0.90))
@@ -305,7 +320,7 @@ class App:
         head.columnconfigure(1, weight=1)
         title_box = tk.Frame(head, bg=BG)
         title_box.grid(row=0, column=0, sticky="w")
-        tk.Label(title_box, text="AS 批量渲染", bg=BG, fg="#1f2328",
+        tk.Label(title_box, text="AS → MP4 批量渲染", bg=BG, fg="#1f2328",
                  font=("Microsoft YaHei UI", 14, "bold")).pack(side="left")
         # 标题后的问号：整条流程的动画演示（读取 → 机位 → 目录 → 渲染）
         q_all = tk.Label(title_box, text="?", bg=BG, fg=ACCENT, cursor="hand2",
@@ -1799,7 +1814,7 @@ class App:
             self.v_mode.get(), self.v_mode.get())
         ready = [t for t in self.tasks if t.get("status") == "ready" and t.get("mesh")]
         head = [
-            "AS 渲染工具 · 问题日志",
+            "UE4AStoVideo · 问题日志",
             "=" * 56,
             "导出时间   : %s" % time.strftime("%Y-%m-%d %H:%M:%S"),
             "渲染开始   : %s" % (time.strftime("%Y-%m-%d %H:%M:%S",
@@ -2265,10 +2280,12 @@ def main(argv):
         return 2
     enable_dpi_awareness()      # 必须在 tk.Tk() 之前，否则字会被系统位图放大
     root = tk.Tk()
-    try:
-        root.iconbitmap(default="")
-    except Exception:
-        pass
+    _ico = _icon_file()
+    if _ico:
+        try:
+            root.iconbitmap(default=_ico)
+        except Exception:
+            pass
     App(root)
     root.mainloop()
     clean_thumb_cache()
@@ -2291,7 +2308,7 @@ def _fatal(exc):
         pass
     try:
         from tkinter import messagebox
-        messagebox.showerror("AS 渲染工具 · 启动失败", text[-1200:])
+        messagebox.showerror("UE4AStoVideo · 启动失败", text[-1200:])
     except Exception:
         pass
 

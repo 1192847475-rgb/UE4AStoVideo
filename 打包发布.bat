@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title AS 渲染工具 · 打包发布
+title UE4AStoVideo · 打包发布
 echo ============================================
-echo   1) 打包 AS渲染工具.exe
-echo   2) 生成使用版 ..\AS渲染工具
+echo   1) 打包 UE4AStoVideo.exe
+echo   2) 生成使用版 ..\UE4AStoVideo
 echo ============================================
 echo.
 echo 注意：打包期间不要用这个 exe 跑渲染；
@@ -44,7 +44,7 @@ echo.
 echo ============================================
 echo   完成
 echo   开发库: %~dp0
-echo   使用版: %~dp0..\AS渲染工具
+echo   使用版: %~dp0..\UE4AStoVideo
 echo ============================================
 echo.
 echo 使用版里若正在运行旧窗口，关掉重开才会用上新版。

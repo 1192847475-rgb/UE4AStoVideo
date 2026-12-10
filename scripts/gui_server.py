@@ -543,7 +543,7 @@ def main():
 
     port, srv = start_server()
     url = "http://127.0.0.1:%d" % port
-    print("AS 渲染工具: %s" % url)
+    print("UE4AStoVideo: %s" % url)
     print("关闭本窗口即停止服务。")
     threading.Timer(0.8, lambda: open_browser(url)).start()
     try:

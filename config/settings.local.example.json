@@ -20,7 +20,7 @@
   },
 
   "python_exe": "",
-  "_python_note": "仅在用 AS渲染工具.bat 启动源码版时才需要；直接用 exe 可留空",
+  "_python_note": "仅在用 UE4AStoVideo.bat 启动源码版时才需要；直接用 exe 可留空",
 
   "render": {
     "width": 1280,

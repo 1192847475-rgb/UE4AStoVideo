@@ -6,8 +6,8 @@
 既不会被误改源码，也不会把内部实现暴露给使用的人。
 
 用法：
-    python scripts/build_release.py                    # 输出到 ../AS渲染工具
-    python scripts/build_release.py --dst H:/Tools/AS渲染工具
+    python scripts/build_release.py                    # 输出到 ../UE4AStoVideo
+    python scripts/build_release.py --dst H:/Tools/UE4AStoVideo
     python scripts/build_release.py --no-exe           # 只铺文件，exe 另外拷
 
 安全约定：输出目录里写一个 .release.json 当「这是生成目录」的标记。
@@ -23,9 +23,9 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
-VERSION = "V0.3.2"
+VERSION = "V0.4.0"
 MARKER = ".release.json"
-EXE = "AS渲染工具.exe"
+EXE = "UE4AStoVideo.exe"
 GUIDE = "使用说明.md"
 
 # 运行期真正会用到的文件：多一个不铺，少一个就跑不起来
@@ -42,11 +42,12 @@ FILES = (
     "config/settings.json",           # 默认值模板
     "config/settings.local.example.json",  # 首次使用自动复制的模板
     "config/camera_presets.json",     # 机位预设（用户可改）
+    "assets/icon.ico",                # 窗口图标（exe 内也有一份，这里是方便替换）
 )
 
-GUIDE_TEXT = """# AS → MP4 批量导出工具 {version}
+GUIDE_TEXT = """# UE4AStoVideo {version}
 
-开发者：CYEK　适配引擎：UE 4.26 / 4.27
+UE4 Animation Sequence → MP4 批量导出　开发者：CYEK　适配引擎：UE 4.26 / 4.27
 
 这是**使用版**目录，只包含运行所需的文件。双击 `{exe}` 即可启动。
 
@@ -77,6 +78,7 @@ GUIDE_TEXT = """# AS → MP4 批量导出工具 {version}
 {exe}            主程序
 使用说明.md       本文件
 config/          配置（settings.local.json 是你要填的本机路径）
+assets/          图标（想换图标就替换 icon.ico，重启生效）
 scripts/         渲染流程（exe 会在子进程里调用，不要删）
 src/             与 UE 通信的实现（同上，不要删）
 runtime/         临时帧与日志，自动生成，可以随时删
@@ -122,7 +124,7 @@ def prepare_dst(dst):
 
 def main(argv):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dst", default=os.path.join(os.path.dirname(ROOT), "AS渲染工具"))
+    ap.add_argument("--dst", default=os.path.join(os.path.dirname(ROOT), "UE4AStoVideo"))
     ap.add_argument("--no-exe", action="store_true", help="不拷 exe（只铺运行文件）")
     a = ap.parse_args(argv)
 

@@ -1,12 +1,22 @@
-# AS → MP4 Batch Exporter · V0.3
+# UE4AStoVideo · V0.4
 
 把 UE4 的 **Animation Sequence（AS）** 批量导出成 MP4，用于 Reaper 里做音效设计与时间轴对齐。
-单文件绿色版：双击 `AS渲染工具.exe` 即用，原生窗口，不弹浏览器。
+单文件绿色版：双击 `UE4AStoVideo.exe` 即用，原生窗口，不弹浏览器。
+
+## 下载使用（不需要懂代码）
+
+**[➜ 下载最新版](https://github.com/1192847475-rgb/UE4AStoVideo/releases/latest)**
+
+下载 `UE4AStoVideo_V0.4.0_win64.zip`，解压到任意目录，双击 `UE4AStoVideo.exe`。
+首次启动会自动生成配置模板，按提示填 4 个路径即可（见「首次使用」）。
+
+> 下面这些内容只对**改代码的人**有用；只想用工具的话，下载上面那个 zip 就够了。
+> 本仓库是**开发库**，不含 exe（10 MB 二进制不进 git），clone 下来只有源码。
 
 | | |
 |---|---|
 | **开发者** | CYEK |
-| **当前版本** | V0.3 |
+| **当前版本** | V0.4.0 |
 | **适配引擎** | UE 4.26 / 4.27（4.26.2 实测；5.x 不支持） |
 | **输出规格** | 1280×720 或 1920×1080 / 30 或 60 FPS / H.264 / yuv420p / CRF 18 / 无音轨 |
 | **渲染路线** | SceneCapture2D 逐帧确定性渲染 + FFmpeg 编码（不依赖 MRV/MRQ，不创建关卡资产） |
@@ -21,6 +31,7 @@
 | **V0.3** | **2026-12-10** | **Mesh 选择面板 + 缩略图池、机位演示动画、中断渲染、批量提示音收敛、启动不抢编辑器** |
 | **V0.3.1** | **2026-12-10** | **首次使用零配置：自动生成 settings.local.json 并列出待填项；开发库/使用库分离** |
 | **V0.3.2** | **2026-12-10** | **双击 `打包发布.bat` 一键打包 + 发布；打包后自动清理中间产物（开发库稳定在 31 MB）** |
+| **V0.4.0** | **2026-12-10** | **更名 UE4AStoVideo、自定义应用图标、发布到 GitHub Releases（源码库与使用版正式分离）** |
 
 ## 主要功能
 
@@ -74,13 +85,13 @@
 **双击仓库根目录的 `打包发布.bat`** 即可，它依次做两件事：
 
 1. `scripts/build_exe.py`：挑一个带 tkinter 的解释器打包 exe，成功后自动清掉 `build/`、`dist/`；
-2. `scripts/build_release.py`：把运行必需文件抽成使用版，默认输出到 `..\AS渲染工具`。
+2. `scripts/build_release.py`：把运行必需文件抽成使用版，默认输出到 `..\UE4AStoVideo`。
 
 也可以直接用命令行（等价）：
 
 ```bat
 python scripts\build_exe.py       :: 1. 打包 exe（必须用带 tkinter 的解释器）
-python scripts\build_release.py   :: 2. 生成使用库，默认输出到 ..\AS渲染工具
+python scripts\build_release.py   :: 2. 生成使用库，默认输出到 ..\UE4AStoVideo
 ```
 
 - 使用库内容固定清单：exe + 4 个 scripts + 3 个 src/core + 2 个 ue426 + 3 个 config + `使用说明.md`，
@@ -98,10 +109,10 @@ python scripts\build_release.py   :: 2. 生成使用库，默认输出到 ..\AS�
 | FFmpeg + ffprobe | 编码与时长校验，需带 libx264，两者必须同一发行版 |
 | Python 3.11（**必须带 tkinter**）+ 无第三方包 | 只在跑源码版或自己打包时需要；全部标准库，没有 requirements.txt |
 
-仓库里**不含** `AS渲染工具.exe`（10 MB 二进制不入库）。拉下来有两种用法：
+仓库里**不含** `UE4AStoVideo.exe`（10 MB 二进制不入库）。拉下来有两种用法：
 
-- **有 exe**：把 `AS渲染工具.exe` 放到仓库根目录，双击即用（exe 会读同级 `scripts/`、`config/`、`src/`，所以必须和源码放一起，不能单独挪走）。
-- **没 exe**：装好带 tkinter 的 Python，双击 `AS渲染工具.bat` 源码启动。
+- **有 exe**：把 `UE4AStoVideo.exe` 放到仓库根目录，双击即用（exe 会读同级 `scripts/`、`config/`、`src/`，所以必须和源码放一起，不能单独挪走）。
+- **没 exe**：装好带 tkinter 的 Python，双击 `UE4AStoVideo.bat` 源码启动。
 
 ## 首次使用（3 步）
 
@@ -115,14 +126,14 @@ python scripts\build_release.py   :: 2. 生成使用库，默认输出到 ..\AS�
 
 1. 打开 UE 编辑器并加载工程（`RED.uproject`）。
 2. 在 Content Browser 里 Ctrl 多选要导出的 AS。
-3. 双击 `AS渲染工具.exe`。
+3. 双击 `UE4AStoVideo.exe`。
 4. 点「读取选中 AS」→ 需要换模型的点「选择 Mesh」→ 选机位预设 → 「开始渲染」。
 5. mp4 落在输出目录（默认外置到 `G:\渲染测试`，可在界面改）。
 
 命令行方式（无 exe 时）：
 
 ```bat
-AS渲染工具.bat                  :: 启动窗口（Python 入口）
+UE4AStoVideo.bat                  :: 启动窗口（Python 入口）
 渲染选中AS.bat                  :: 纯控制台批量跑 run_pipeline.py
 ```
 
@@ -130,20 +141,25 @@ AS渲染工具.bat                  :: 启动窗口（Python 入口）
 
 ```
 打包发布.bat            双击 = 打包 exe + 生成使用库
-AS渲染工具.bat          源码启动窗口（没 exe 时用）
+发布 Release.bat        双击 = 生成 zip + 建 GitHub Release 并上传（需先登录 GitHub）
+UE4AStoVideo.bat          源码启动窗口（没 exe 时用）
 渲染选中AS.bat          纯控制台批量跑
 app/desktop_tk.py       主界面（tkinter 原生窗口）
 app/camera_demo.py      机位原理演示动画
 app/ui/                 早期网页界面（备用入口，gui_server.py 独立启动时才用）
+assets/icon.ico         应用图标（16~256 七个尺寸合一）
+assets/icon_source.jpg  图标源图，改图标用 scripts/make_icon.py 重生成
 scripts/gui_server.py   渲染调度（供界面调用；也能独立起网页服务）
 scripts/run_pipeline.py 批量流水线：渲染 → 逐条编码 → 收尾
 scripts/ue_render.py    渲染入口，调 UE 内的执行脚本
 scripts/ue_remote.py    连 UE 编辑器（远程执行 Python）
-scripts/ue_agent.py     拉起/结束编辑器进程
+scripts/ue_agent.py     旧常驻方案（未进发布清单，主流程不用）
 scripts/run_probe.py    诊断：环境探测（读不到 AS 时用）
 scripts/run_render_probe.py 诊断：最小渲染验证（画面全黑时用）
 scripts/build_exe.py    打包 exe（必须用带 tkinter 的解释器），打完自动清 build/dist
 scripts/build_release.py 生成使用库目录（只含运行必需文件）
+scripts/publish_release.py 打 zip 并发布到 GitHub Releases
+scripts/make_icon.py    从源图生成多尺寸图标
 src/core/               与 UE 无关的通用逻辑（编码、子进程、启动）
 src/adapters/ue426/     UE 4.26 实现；换 UE5 只需替换这一层
 config/                 配置（含个人路径的 settings.local.json 不入库）
@@ -151,6 +167,29 @@ docs/                   测试用例与排查手册
 runtime/                临时帧、缩略图池、日志（整目录不入库，删了会自动重建）
 .buildtools/            本机 PyInstaller 副本，打包用，不入库（删了下次打包要联网装）
 ```
+
+## 发布（源码库 / 使用版分离）
+
+本仓库只放源码（约 430 KB），**exe 不进 git**——二进制没法 diff，每次改动都存一份完整副本，
+几十个版本后仓库会涨到几百 MB，clone 越来越慢。给别人用的软件走 GitHub Releases 的附件：
+
+```bat
+双击 打包发布.bat        :: 1. 打包 exe + 生成使用库 ..\UE4AStoVideo
+双击 发布 Release.bat    :: 2. 压缩成 zip + 打 tag + 建 Release 并上传
+```
+
+等价命令行：
+
+| 命令 | 作用 |
+|---|---|
+| `python scripts/build_exe.py` | 打包 exe |
+| `python scripts/build_release.py` | 生成使用版目录 |
+| `python scripts/publish_release.py` | 只生成 `dist_release\UE4AStoVideo_V0.4.0_win64.zip` |
+| `python scripts/publish_release.py --upload` | 打 tag、建 Release、上传附件 |
+
+- 版本号只有一处：`scripts/build_release.py` 的 `VERSION`，使用说明、zip 名、tag 都跟着它走。
+- 凭据从 git 的凭据管理器读，不写在任何文件里；第一次需要先手动 `git push` 登录一次。
+- 使用者只下载 zip（约 10 MB），解压即用，不需要 git、不需要 Python。
 
 ## 配置
 
