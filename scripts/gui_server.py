@@ -131,6 +131,27 @@ def load_cfg():
         return json.load(fh)
 
 
+def save_ui(patch):
+    """写界面状态（更新说明读到哪一版、是否永久静音）。
+
+    与 save_paths 的区别：这里允许写 False / 空值 —— "以后不再提示"
+    本身就是一个 false 语义的开关，不能像路径那样跳过空值。
+    """
+    doc = read_json(LOCAL_CFG) or {}
+    cur = doc.get("ui")
+    if not isinstance(cur, dict):
+        cur = {}
+    for k, v in (patch or {}).items():
+        cur[k] = v
+    doc["ui"] = cur
+    try:
+        with open(LOCAL_CFG, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False, indent=2)
+    except Exception as exc:
+        add_log("写界面状态失败: %s" % str(exc)[:120])
+    return doc
+
+
 def save_paths(patch):
     """把自动识别到的路径写回 settings.local.json（只动本工具自己的配置）
 

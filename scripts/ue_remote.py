@@ -128,17 +128,40 @@ def load_client():
     return rx
 
 
-def discover(rx, timeout=12.0):
-    """发现局域网/本机的 UE 节点。TTL=0 只在本机范围内广播。"""
-    session = rx.RemoteExecution()
-    session.start()
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        nodes = session.remote_nodes
-        if nodes:
+def discover(rx, timeout=12.0, loopback_only=True):
+    """发现本机 UE 节点。
+
+    loopback_only=True 时把 UDP 只绑在 127.0.0.1：不监听所有网卡，
+    Windows 防火墙一般不再弹「允许访问网络」，也收不到同事机器的节点。
+    某些系统上回环绑不上组播组，则自动退回默认绑定再试一轮。
+    """
+    def _once(bind_to_loopback, timeout):
+        cfg = rx.RemoteExecutionConfig()
+        if bind_to_loopback:
+            cfg.multicast_bind_address = "127.0.0.1"
+        cfg.command_endpoint = ("127.0.0.1", 6776)
+        session = rx.RemoteExecution(cfg)
+        try:
+            session.start()
+        except Exception:
+            return None, []
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            nodes = session.remote_nodes
+            if nodes:
+                return session, nodes
+            time.sleep(0.5)
+        session.stop()
+        return None, []
+
+    session, nodes = _once(loopback_only, min(6.0, timeout))
+    if session:
+        return session, nodes
+    if loopback_only:
+        print("本机回环没发现节点，改用默认网卡再试一次 ...")
+        session, nodes = _once(False, max(6.0, timeout - 6.0))
+        if session:
             return session, nodes
-        time.sleep(0.5)
-    session.stop()
     return None, []
 
 
@@ -156,7 +179,12 @@ def main():
     print("正在发现 UE 节点（UDP 239.0.0.1:6766）...")
     session, nodes = discover(rx, a.timeout)
     if not session:
-        print("!! 没有发现任何节点。可能原因：编辑器未开、bRemoteExecution 关闭、防火墙拦截组播。")
+        print("!! 没有发现本机 UE 编辑器。依次确认：")
+        print("   1) 编辑器已打开并加载了工程（不是 Epic 启动器）")
+        print("   2) 编辑器里 Python Editor Script Plugin 的 Remote Execution 是开的")
+        print("      （Project Settings 搜 Python；或在 Output Log 输入 py 1+1 看插件是否工作）")
+        print("   3) 编辑器端与工具端的 Python 插件刚被重启过时，等 10 秒或重启编辑器再试")
+        print("   注：本工具只用 127.0.0.1 回环通信，不访问外网。")
         return 2
 
     print("发现 %d 个节点：" % len(nodes))

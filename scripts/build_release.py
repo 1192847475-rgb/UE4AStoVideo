@@ -44,6 +44,7 @@ def read_version():
 
 VERSION = read_version()
 MARKER = ".release.json"
+MANIFEST = "manifest.json"      # 随包清单，新版启动时用它做差集清理
 EXE = "UE4AStoVideo.exe"
 GUIDE = "使用说明.md"
 
@@ -55,6 +56,7 @@ FILES = (
     "scripts/ue_remote.py",           # 连 UE 编辑器
     "src/core/launcher.py",           # 子进程命令行
     "src/core/detect_env.py",         # 自动识别 UE 引擎与工程
+    "src/core/selfclean.py",          # 覆盖安装后清理旧版本残留
     "src/core/mp4_encoder.py",        # ffmpeg 编码
     "src/core/procutil.py",           # 隐藏子进程黑窗
     "src/adapters/ue426/render_jobs.py",  # 编辑器内逐帧渲染
@@ -190,9 +192,13 @@ def main(argv):
         fh.write(GUIDE_TEXT.format(version=VERSION, exe=EXE, date=today))
     copied.append(GUIDE)
 
+    manifest = {"version": VERSION, "built_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "from": ROOT, "files": copied}
     with open(os.path.join(dst, MARKER), "w", encoding="utf-8") as fh:
-        json.dump({"version": VERSION, "built_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                   "from": ROOT, "files": copied}, fh, ensure_ascii=False, indent=2)
+        json.dump(manifest, fh, ensure_ascii=False, indent=2)
+    # 随包发布的清单：新版启动时靠它和上次清单做差集，清掉上一版多出来的文件
+    with open(os.path.join(dst, MANIFEST), "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, ensure_ascii=False, indent=2)
 
     print("使用版已生成: %s" % dst)
     print("  版本 %s，%d 个文件，%.1f MB" % (VERSION, len(copied), total / 1048576.0))

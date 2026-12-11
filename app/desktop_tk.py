@@ -105,9 +105,10 @@ from tkinter import filedialog, messagebox, ttk
 import camera_demo
 import gifmeta
 import detect_env
+import selfclean
 import gui_server
 import update_check
-from version import APP_NAME, APP_VERSION, UPDATE_REPO
+from version import APP_NAME, APP_VERSION, RELEASE_NOTES, UPDATE_REPO
 
 FONT = ("Microsoft YaHei UI", 9)
 MONO = ("Consolas", 9)
@@ -373,6 +374,8 @@ class App:
         self._load_config()
         self._render_tasks()          # 空列表也要先写一行提示，不是"没有读到选中项"
         self.root.after(600, self._poll)
+        # 更新公告：让窗口先画出来再弹，否则弹窗位置会跑偏
+        self.root.after(900, self.show_notes)
 
     # ------------------------------------------------------------ 样式
     def _init_style(self):
@@ -443,21 +446,36 @@ class App:
         ToolTip(q_all, "点一下看整个工具的流程演示\n（读取选中 AS → 选机位 → 选输出目录 → 开始渲染）\n演示会在真实的按钮上逐个框出来，Esc 可随时停止")
         q_all.bind("<Button-1>", lambda _e: self.start_tour())
         # 标题右侧的伊蕾娜：点一下检查更新（有新版才弹下载询问）
+        upd_box = tk.Frame(head, bg=BG)
+        upd_box.grid(row=0, column=1, rowspan=2, sticky="w",
+                     padx=(int(14 * self.S), 0), pady=(0, int(2 * self.S)))
         self.badge = GifBadge(
-            head, _asset_file("update_elaina.gif"), BG,
+            upd_box, _asset_file("update_elaina.gif"), BG,
             height_px=int(52 * self.S), on_click=self.check_update,
             tip="点一下检查更新\n当前版本 %s" % APP_VERSION)
         if self.badge.frames:
-            self.badge.label.grid(row=0, column=1, rowspan=2, sticky="w",
-                                  padx=(int(14 * self.S), 0), pady=(0, int(2 * self.S)))
+            self.badge.label.pack(side="left")
             self.badge.start()
         else:
             # 没放 GIF 也不能少入口：退化成普通文字按钮
             self.badge = None
-            self.btn_update = ttk.Button(head, text="检查更新", style="Chip.TButton",
+            self.btn_update = ttk.Button(upd_box, text="检查更新", style="Chip.TButton",
                                          command=self.check_update)
-            self.btn_update.grid(row=0, column=1, rowspan=2, sticky="w",
-                                 padx=(int(14 * self.S), 0))
+            self.btn_update.pack(side="left")
+        # 图右边的小字引导：箭头指着 GIF，点哪儿都能触发检查
+        guide = tk.Frame(upd_box, bg=BG, cursor="hand2")
+        guide.pack(side="left", padx=(int(6 * self.S), 0))
+        g_arrow = tk.Label(guide, text="←", bg=BG, fg=ACCENT, cursor="hand2",
+                           font=("Microsoft YaHei UI", 13, "bold"))
+        g_arrow.pack()
+        g_text = tk.Label(guide, text="点这里\n检查更新", bg=BG, fg=MUTED,
+                          font=("Microsoft YaHei UI", 8), justify="center", cursor="hand2")
+        g_text.pack()
+        for w in (guide, g_arrow, g_text):
+            w.bind("<Button-1>", lambda _e: self.check_update())
+        ToolTip(guide, "看看有没有新版本\n"
+                       "有新版本会列出更新内容、给下载地址\n"
+                       "已是最新会直接告诉你")
         lbl_ver = tk.Label(head, text="Animation Sequence → MP4 · UE 4.26 / 4.27 · %s"
                                      % APP_VERSION, bg=BG, fg=MUTED, font=FONT)
         lbl_ver.grid(row=1, column=0, sticky="w")
@@ -471,6 +489,12 @@ class App:
                 "· Editor Scripting Utilities（提供 EditorLevelLibrary，4.26 早期版本缺它）")
         self.btn_load = ttk.Button(head, text="读取选中 AS", command=self.load_selection)
         self.btn_load.grid(row=0, column=2, rowspan=2, sticky="e")
+        ToolTip(self.btn_load,
+                "让编辑器列出它当前选中的 Animation Sequence\n"
+                "· 只在本机通信（127.0.0.1 回环），不访问外网、不上传任何数据\n"
+                "· 首次运行 Windows 可能弹一次防火墙授权：允许或拒绝都能用，\n"
+                "  拒绝只是可能要多点一次\n"
+                "· 失败时红字会写具体原因（编辑器没开 / 插件没开 / 路径层数不对）")
 
         # ---- 任务列表
         task_outer, task = self._card(pad)
@@ -528,8 +552,9 @@ class App:
         cam_head = tk.Frame(cam, bg=CARD)
         cam_head.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         ttk.Label(cam_head, text="机位", style="H2.TLabel").pack(side="left")
-        ttk.Label(cam_head, text="  每个预设后面的 ? 只演这一档（悬停只看文字）",
-                  style="Muted.TLabel").pack(side="left")
+        self._q_hint(cam_head,
+                     "每个预设自带 ?：悬停只看参数说明，点一下会演示这一档的取景效果。\n"
+                     "演示在右侧预览里逐帧切换，Esc 可随时停止。")
 
         chips = tk.Frame(cam, bg=CARD)
         chips.grid(row=1, column=0, sticky="ew")
@@ -578,8 +603,11 @@ class App:
         head2 = tk.Frame(out, bg=CARD)
         head2.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 6))
         ttk.Label(head2, text="输出目录", style="H2.TLabel").pack(side="left")
-        ttk.Label(head2, text="  渲染出的 mp4 存到这里，不存在会自动创建；同名文件直接覆盖",
-                  style="Muted.TLabel").pack(side="left")
+        self._q_hint(head2,
+                     "渲染出的 mp4 存到这里。\n"
+                     "· 目录不存在会自动创建\n"
+                     "· 同名文件直接覆盖，重渲同一个动作前不用手动删\n"
+                     "· 建议一个动作一个子文件夹，Reaper 对轨时好找")
         self.v_out = tk.StringVar(value="")
         self.entry_out = ttk.Entry(out, textvariable=self.v_out, font=("Consolas", 9))
         self.entry_out.grid(row=1, column=0, sticky="ew", ipady=2)
@@ -634,7 +662,12 @@ class App:
         self.log_badge = tk.Label(log_head, text="", bg=CARD, fg="#d14343",
                                   font=("Microsoft YaHei UI", 8))
         self.log_badge.pack(side="left", padx=(int(8 * self.S), 0))
-        ttk.Label(log_head, text="  出问题的行自动标红", style="Muted.TLabel").pack(side="left")
+        self._q_hint(log_head,
+                     "出问题的行会自动上色：\n"
+                     "· 红 = 失败 / 超时 / 路径错\n"
+                     "· 黄 = 警告，不影响出片\n"
+                     "· 绿 = 某个动作渲染完成\n"
+                     "右上「导出问题日志」会把标红行存成 txt，反馈问题时直接发它。")
         self.btn_export_log = ttk.Button(log_head, text="导出问题日志",
                                          command=self.export_bad_log)
         self.btn_export_log.pack(side="right")
@@ -656,6 +689,16 @@ class App:
         self.root.rowconfigure(0, weight=1)
 
         self._build_chips()
+
+    def _q_hint(self, parent, text, on_click=None):
+        """卡片标题后的问号：把长篇说明收进悬浮提示，界面上只留一个 ? """
+        q = tk.Label(parent, text="?", bg=CARD, fg=MUTED, cursor="hand2",
+                     font=("Microsoft YaHei UI", 9, "bold"))
+        q.pack(side="left", padx=(int(6 * self.S), 0))
+        ToolTip(q, text)
+        if on_click:
+            q.bind("<Button-1>", lambda _e: on_click())
+        return q
 
     def _field(self, parent, col, label, var, kind, tip):
         box = tk.Frame(parent, bg=CARD)
@@ -2604,6 +2647,97 @@ class App:
         messagebox.showinfo("已是最新版本",
                             "当前 %s 已是最新版本。" % APP_VERSION, parent=self.root)
 
+    # ------------------------------------------------------------ 更新说明
+    def _notes_ui(self):
+        try:
+            cfg = gui_server.read_json(gui_server.LOCAL_CFG) or {}
+        except Exception:
+            cfg = {}
+        ui = cfg.get("ui")
+        return ui if isinstance(ui, dict) else {}
+
+    def _save_notes(self, mute=None):
+        patch = {"notes_seen": APP_VERSION}
+        if mute is not None:
+            patch["notes_mute"] = bool(mute)
+        try:
+            gui_server.save_ui(patch)
+        except Exception:
+            pass
+
+    def show_notes(self, force=False):
+        """启动时的更新公告（MAA 那种）：首次运行或版本变了才弹一次。
+
+        勾「以后不再提示」后永久静音；关窗口等同"看了，但不禁用"。
+        """
+        items = RELEASE_NOTES.get(APP_VERSION)
+        if not items:
+            return
+        ui = self._notes_ui()
+        if not force:
+            if ui.get("notes_mute"):
+                return
+            if (ui.get("notes_seen") or "") == APP_VERSION:
+                return
+
+        first_time = not (ui.get("notes_seen") or "")
+        dlg = tk.Toplevel(self.root)
+        dlg.title("更新说明")
+        dlg.configure(bg=BG)
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        w = int(430 * self.S)
+
+        top = tk.Frame(dlg, bg=BG)
+        top.pack(fill="x", padx=int(18 * self.S), pady=(int(16 * self.S), int(6 * self.S)))
+        tk.Label(top, text=("欢迎使用 · %s" if first_time else "更新说明 · %s") % APP_VERSION,
+                 bg=BG, fg="#1f2328", font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w")
+        tk.Label(top, text="开发者 CYEK　·　Animation Sequence → MP4",
+                 bg=BG, fg=MUTED, font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(int(3 * self.S), 0))
+
+        body_box = tk.Frame(dlg, bg=CARD)
+        body_box.pack(fill="both", expand=True, padx=int(18 * self.S))
+        inner = tk.Frame(body_box, bg=CARD, padx=int(14 * self.S), pady=int(12 * self.S))
+        inner.pack(fill="both", expand=True)
+        # 每条一行「标签 · 正文」，正文用 Label 的 wraplength 折行：
+        # Text 的宽度按字符 0 计算，中文会折得很难看，Label 这里是精确像素
+        wrap_px = int(w - int(112 * self.S))
+        colors = {"新增": "#1a7f37", "修复": "#b45309", "优化": "#1f6feb", "注意": "#b91c1c"}
+        for kind, text in items:
+            row = tk.Frame(inner, bg=CARD)
+            row.pack(fill="x", anchor="w", pady=(0, int(9 * self.S)))
+            tk.Label(row, text=kind, bg=CARD, fg=colors.get(kind, "#1f2328"),
+                     font=("Microsoft YaHei UI", 10, "bold"), width=3,
+                     anchor="nw").pack(side="left", anchor="n")
+            tk.Label(row, text="·", bg=CARD, fg=MUTED,
+                     font=("Microsoft YaHei UI", 10)).pack(side="left", anchor="n", padx=(int(2 * self.S), int(6 * self.S)))
+            tk.Label(row, text=text, bg=CARD, fg="#424a53",
+                     font=("Microsoft YaHei UI", 10), justify="left", anchor="w",
+                     wraplength=wrap_px).pack(side="left", fill="x", expand=True)
+
+        bar = tk.Frame(dlg, bg=BG)
+        bar.pack(fill="x", padx=int(18 * self.S), pady=(int(8 * self.S), int(16 * self.S)))
+        mute_var = tk.BooleanVar(value=bool(ui.get("notes_mute")))
+        chk = tk.Checkbutton(bar, text="以后不再提示", variable=mute_var, bg=BG,
+                             fg=MUTED, font=("Microsoft YaHei UI", 9), activebackground=BG,
+                             selectcolor=BG, bd=0, highlightthickness=0)
+        chk.pack(side="left")
+
+        def close():
+            self._save_notes(mute=bool(mute_var.get()))
+            dlg.destroy()
+
+        ttk.Button(bar, text="我知道了", style="Primary.TButton", command=close).pack(side="right")
+        dlg.protocol("WM_DELETE_WINDOW", close)
+        dlg.bind("<Return>", lambda _e: close())
+        dlg.bind("<Escape>", lambda _e: close())
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - dlg.winfo_width()) // 2)
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - dlg.winfo_height()) // 3)
+        dlg.geometry("+%d+%d" % (x, y))
+        dlg.grab_set()
+        dlg.focus_set()
+
     def _poll(self):
         try:
             lines, nxt = gui_server.slice_log(self.last_log)
@@ -2690,6 +2824,23 @@ def main(argv):
         sys.stderr.write("unknown arguments: %r\n" % (argv,))
         return 2
     enable_dpi_awareness()      # 必须在 tk.Tk() 之前，否则字会被系统位图放大
+    # 覆盖安装新版后，上一版多出来的文件（旧 exe、旧脚本、渲染临时帧）在这里清掉；
+    # 只按 manifest 差集删，用户自己放的东西不碰，失败也不影响启动
+    try:
+        removed = selfclean.clean(ROOT)
+        if removed:
+            log_line = "cleaned %d old file(s): %s" % (
+                len(removed), ", ".join(removed[:8]))
+            try:
+                log_dir = os.path.join(ROOT, "runtime", "logs")
+                os.makedirs(log_dir, exist_ok=True)
+                with open(os.path.join(log_dir, "gui_trace.log"),
+                          "a", encoding="utf-8") as fh:
+                    fh.write("%s %s\n" % (time.strftime("%H:%M:%S"), log_line))
+            except Exception:
+                pass
+    except Exception:
+        pass
     root = tk.Tk()
     _ico = _icon_file()
     if _ico:

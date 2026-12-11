@@ -76,6 +76,10 @@ def make_zip(dst_dir, version, out_dir):
         for root, dirs, files in os.walk(dst_dir):
             dirs[:] = [d for d in dirs if d not in ("runtime", "__pycache__")]
             for f in sorted(files):
+                # .release.json 记着开发机路径，是本地生成标记，不该随包发出去；
+                # manifest.json 要发（新版启动靠它清理旧版本残留）
+                if f == ".release.json":
+                    continue
                 p = os.path.join(root, f)
                 arc = os.path.join(top, os.path.relpath(p, dst_dir)).replace("\\", "/")
                 zf.write(p, arc)
