@@ -3,6 +3,8 @@ runtime/
 *.mp4
 *.png
 *.exr
+# 素材例外：更新公告的封面图是随 exe 打包的，必须入库
+!assets/notice_box*.png
 
 # ===== 本机私有配置（含个人绝对路径，不入库）=====
 config/settings.local.json

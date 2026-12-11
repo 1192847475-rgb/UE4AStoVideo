@@ -2665,6 +2665,29 @@ class App:
         except Exception:
             pass
 
+    def _notes_art(self, parent):
+        """更新公告左侧的封面图。
+
+        按缩放挑最接近的那张（208 / 312 / 416 宽，都是 ffmpeg 预缩好的）：
+        Tk 的 subsample 只能整数倍，代码里硬缩一定糊。
+        """
+        target = 208.0 * self.S
+        cands = [("notice_box.png", 208), ("notice_box_15.png", 312),
+                 ("notice_box_2x.png", 416)]
+        cands = [c for c in cands if _asset_file(c[0])]
+        if not cands:
+            return
+        path = _asset_file(min(cands, key=lambda c: abs(c[1] - target))[0])
+        try:
+            img = tk.PhotoImage(file=path)
+        except Exception:
+            return
+        self._notes_img = img          # Tk 不替我们留引用，回收了就变白框
+        holder = tk.Frame(parent, bg="#dfe3e8")   # 1px 描边，纯图贴白底太突兀
+        holder.pack(side="left")
+        tk.Label(holder, image=img, bd=0, padx=1, pady=1,
+                 highlightthickness=0).pack()
+
     def show_notes(self, force=False):
         """启动时的更新公告（MAA 那种）：首次运行或版本变了才弹一次。
 
@@ -2686,13 +2709,19 @@ class App:
         dlg.configure(bg=BG)
         dlg.transient(self.root)
         dlg.resizable(False, False)
-        w = int(430 * self.S)
+        w = int(568 * self.S)
 
         top = tk.Frame(dlg, bg=BG)
-        top.pack(fill="x", padx=int(18 * self.S), pady=(int(16 * self.S), int(6 * self.S)))
-        tk.Label(top, text=("欢迎使用 · %s" if first_time else "更新说明 · %s") % APP_VERSION,
+        top.pack(fill="x", padx=int(18 * self.S), pady=(int(16 * self.S), int(10 * self.S)))
+        # 封面图（更新公告的海报位）：缺图就退化成纯文字，不挡启动
+        self._notes_art(top)
+        col = tk.Frame(top, bg=BG)
+        col.pack(side="left", fill="both", expand=True, padx=(int(16 * self.S), 0))
+        mid = tk.Frame(col, bg=BG)
+        mid.place(relx=0, rely=0.5, anchor="w")
+        tk.Label(mid, text=("欢迎使用 · %s" if first_time else "更新说明 · %s") % APP_VERSION,
                  bg=BG, fg="#1f2328", font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w")
-        tk.Label(top, text="开发者 CYEK　·　Animation Sequence → MP4",
+        tk.Label(mid, text="开发者 CYEK　·　AS → MP4 批量导出",
                  bg=BG, fg=MUTED, font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(int(3 * self.S), 0))
 
         body_box = tk.Frame(dlg, bg=CARD)

@@ -7,7 +7,8 @@ a = Analysis(
     pathex=['app', 'scripts', 'src/core'],
     binaries=[],
     datas=[('config/camera_presets.json', 'config'), ('assets/icon.ico', 'assets')]
-          + [(p, 'assets') for p in glob.glob('assets/*.gif')],
+          + [(p, 'assets') for p in glob.glob('assets/*.gif')]
+          + [(p, 'assets') for p in glob.glob('assets/notice_box*.png')],
     hiddenimports=['uuid', 'logging', 'argparse', 're', 'struct', 'select', 'socket', 'threading', 'runpy', 'traceback', 'subprocess', 'json', 'time', 'mimetypes', 'webbrowser', 'http.server', 'urllib.request'],
     hookspath=[],
     hooksconfig={},
