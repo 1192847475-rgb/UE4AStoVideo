@@ -134,14 +134,27 @@ def die(msg):
     return 2
 
 
+KEEP_LOCAL = ("config/settings.local.json",)   # 用户自己填的本机路径，重建时要捡回来
+
+
 def prepare_dst(dst):
-    """只在「空目录」或「上次生成的目录」上动手，其余一律拒绝"""
+    """只在「空目录」或「上次生成的目录」上动手，其余一律拒绝
+
+    重建会清空目录，但 settings.local.json 是用户填的路径/输出目录，
+    被清掉就得重新配一遍 —— 所以先读进内存，拷完文件再写回去。
+    """
+    kept = {}
+    for rel in KEEP_LOCAL:
+        p = os.path.join(dst, rel.replace("/", os.sep))
+        if os.path.isfile(p):
+            with open(p, "rb") as fh:
+                kept[rel] = fh.read()
     if not os.path.isdir(dst):
         os.makedirs(dst)
-        return
+        return kept
     entries = [n for n in os.listdir(dst)]
     if not entries:
-        return
+        return kept
     if not os.path.isfile(os.path.join(dst, MARKER)):
         raise SystemExit(
             "拒绝清空 %s：它不是本脚本生成的目录（缺 %s）。\n"
@@ -152,6 +165,7 @@ def prepare_dst(dst):
             shutil.rmtree(p)
         else:
             os.remove(p)
+    return kept
 
 
 def main(argv):
@@ -168,7 +182,7 @@ def main(argv):
     if not a.no_exe and not os.path.isfile(src_exe):
         return die("找不到 %s，先跑 python scripts/build_exe.py 打包" % src_exe)
 
-    prepare_dst(dst)
+    kept = prepare_dst(dst)
     copied, total = [], 0
     for rel in FILES:
         src = os.path.join(ROOT, rel.replace("/", os.sep))
@@ -185,6 +199,13 @@ def main(argv):
         shutil.copyfile(src_exe, out)
         copied.append(EXE)
         total += os.path.getsize(out)
+
+    # 上一版的 settings.local.json 还原回来（重建不该让用户重填路径）
+    for rel, blob in kept.items():
+        out = os.path.join(dst, rel.replace("/", os.sep))
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "wb") as fh:
+            fh.write(blob)
 
     today = time.strftime("%Y-%m-%d")
     guide = os.path.join(dst, GUIDE)

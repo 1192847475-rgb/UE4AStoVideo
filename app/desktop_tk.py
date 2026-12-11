@@ -376,6 +376,18 @@ class App:
         self.root.after(600, self._poll)
         # 更新公告：让窗口先画出来再弹，否则弹窗位置会跑偏
         self.root.after(900, self.show_notes)
+        # 双击启动时把自己顶到最前：Tk 的新窗口在某些机器上不会自动抢前台，
+        # 用户看到的就是"双击了没反应"（其实窗口被别的程序压在下面）
+        self.root.after(60, self._raise_on_start)
+
+    def _raise_on_start(self):
+        try:
+            self.root.lift()
+            self.root.focus_force()
+            self.root.attributes("-topmost", True)
+            self.root.after(800, self._drop_topmost)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ 样式
     def _init_style(self):
