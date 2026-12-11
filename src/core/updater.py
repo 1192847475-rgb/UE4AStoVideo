@@ -22,7 +22,8 @@ import time
 import urllib.request
 import zipfile
 
-CHUNK = 64 * 1024
+CHUNK = 32 * 1024          # 32K 一块：回调更密，进度不会一次跳 20%
+PROGRESS_GAP = 0.05        # 每秒最多刷新 20 次，Tk 也不会被回调压住
 SYNCHRONIZE = 0x00100000
 
 # 包里这两个文件属于「发布者本机状态」，永远不许覆盖用户自己的
@@ -72,7 +73,7 @@ def download(url, dst, on_progress=None, timeout=30.0, ua="UE4AStoVideo-updater"
                 fh.write(buf)
                 done += len(buf)
                 now = time.time()
-                if on_progress and now - last >= 0.12:
+                if on_progress and now - last >= PROGRESS_GAP:
                     last = now
                     on_progress(done, total)
         if on_progress:
