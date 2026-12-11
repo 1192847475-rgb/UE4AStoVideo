@@ -57,6 +57,7 @@ FILES = (
     "src/core/launcher.py",           # 子进程命令行
     "src/core/detect_env.py",         # 自动识别 UE 引擎与工程
     "src/core/selfclean.py",          # 覆盖安装后清理旧版本残留
+    "src/core/updater.py",            # 应用内下载 + 替换 + 重启
     "src/core/mp4_encoder.py",        # ffmpeg 编码
     "src/core/procutil.py",           # 隐藏子进程黑窗
     "src/adapters/ue426/render_jobs.py",  # 编辑器内逐帧渲染

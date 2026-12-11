@@ -108,6 +108,7 @@ import detect_env
 import selfclean
 import gui_server
 import update_check
+import updater
 from version import APP_NAME, APP_VERSION, RELEASE_NOTES, UPDATE_REPO
 
 FONT = ("Microsoft YaHei UI", 9)
@@ -486,8 +487,16 @@ class App:
         for w in (guide, g_arrow, g_text):
             w.bind("<Button-1>", lambda _e: self.check_update())
         ToolTip(guide, "看看有没有新版本\n"
-                       "有新版本会列出更新内容、给下载地址\n"
-                       "已是最新会直接告诉你")
+                       "有新版本会直接下载安装，装完自动重启成新版\n"
+                       "进度会显示在这里：上面是百分比，下面是已下载 / 总大小")
+        # 更新进度：百分比在上、字节在下（左=已下载，右=总大小），平时不占位
+        self.upd_prog = tk.Frame(upd_box, bg=BG)
+        self.lbl_upd_pct = tk.Label(self.upd_prog, text="", bg=BG, fg=ACCENT,
+                                    font=("Microsoft YaHei UI", 10, "bold"))
+        self.lbl_upd_pct.pack(anchor="w")
+        self.lbl_upd_bytes = tk.Label(self.upd_prog, text="", bg=BG, fg=MUTED,
+                                      font=("Microsoft YaHei UI", 8))
+        self.lbl_upd_bytes.pack(anchor="w")
         lbl_ver = tk.Label(head, text="Animation Sequence → MP4 · UE 4.26 / 4.27 · %s"
                                      % APP_VERSION, bg=BG, fg=MUTED, font=FONT)
         lbl_ver.grid(row=1, column=0, sticky="w")
@@ -2658,21 +2667,132 @@ class App:
                 "%s\n\n也可以手动打开发布页：\nhttps://github.com/%s/releases"
                 % (err, UPDATE_REPO), parent=self.root)
             return
-        if rel.get("has_update"):
-            notes = (rel.get("notes") or "").strip()
-            if len(notes) > 600:
-                notes = notes[:600] + "…"
-            msg = "检查到新版本 %s（当前 %s）。\n\n是否前往下载？" % (rel["version"], APP_VERSION)
-            if notes:
-                msg += "\n\n" + notes
-            if messagebox.askyesno("发现新版本", msg, parent=self.root):
-                try:
-                    webbrowser.open(rel["url"])
-                except Exception:
-                    pass
+        if not rel.get("has_update"):
+            messagebox.showinfo("已是最新版本",
+                                "当前 %s 已是最新版本。" % APP_VERSION, parent=self.root)
             return
-        messagebox.showinfo("已是最新版本",
-                            "当前 %s 已是最新版本。" % APP_VERSION, parent=self.root)
+
+        asset = self._pick_asset(rel)
+        notes = (rel.get("notes") or "").strip()
+        if len(notes) > 600:
+            notes = notes[:600] + "…"
+        msg = "检查到新版本 %s（当前 %s）。\n\n" % (rel["version"], APP_VERSION)
+        if asset:
+            msg += ("现在下载并更新？下载完会自动重启成新版，旧版本的多余文件一并清掉。\n"
+                    "安装包 %.1f MB。" % (float(asset.get("size") or 0) / 1048576.0))
+        else:
+            msg += "这个版本没有可直接安装的包，只能打开发布页手动下载。"
+        if notes:
+            msg += "\n\n" + notes
+
+        if not messagebox.askyesno("发现新版本", msg, parent=self.root):
+            return
+        if not asset:
+            try:
+                webbrowser.open(rel["url"])
+            except Exception:
+                pass
+            return
+        if gui_server.STATE.get("running"):
+            messagebox.showwarning(
+                "正在渲染", "渲染还在跑，更新会替换程序文件。\n等这一批跑完再回来更新。",
+                parent=self.root)
+            return
+        self._start_update(rel, asset)
+
+    def _pick_asset(self, rel):
+        """优先挑 win64 的 zip 附件；没有就返回 None（退化成打开发布页）"""
+        best = None
+        for a in rel.get("assets") or []:
+            name = (a.get("name") or "").lower()
+            if not (a.get("url") or "") or not name.endswith(".zip"):
+                continue
+            score = 1 if "win64" in name else 0
+            if best is None or score > best[0]:
+                best = (score, a)
+        return best[1] if best else None
+
+    def _start_update(self, rel, asset):
+        self._update_busy = True
+        self._upd_total = int(asset.get("size") or 0)
+        name = asset.get("name") or "update.zip"
+        dst = os.path.join(ROOT, "runtime", "update", name)
+        self.status.configure(text="正在下载 %s …" % rel["version"])
+        self._show_prog(0, self._upd_total)
+
+        def work():
+            try:
+                path, done, total = updater.download(
+                    asset["url"], dst,
+                    on_progress=lambda d, t: self._prog_async(d, t),
+                    ua="%s/%s" % (APP_NAME, APP_VERSION))
+            except Exception as exc:                       # noqa: BLE001
+                self.root.after(0, lambda: self._update_failed("下载失败：%s" % exc))
+                return
+            self.root.after(0, lambda: self._update_ready(path, rel, done))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _prog_async(self, done, total):
+        try:
+            self.root.after(0, self._show_prog, done, total)
+        except Exception:
+            pass
+
+    def _show_prog(self, done, total):
+        """百分比在上、字节在下：左 = 已下载，右 = 目标大小"""
+        total = int(total or self._upd_total or 0)
+        self.lbl_upd_pct.configure(text=("%d%%" % int(done * 100.0 / total)) if total else "")
+        self.lbl_upd_bytes.configure(
+            text="%s / %s" % (updater.human(done), updater.human(total) if total else "?"))
+        if not self.upd_prog.winfo_ismapped():
+            self.upd_prog.pack(side="left", padx=(int(10 * self.S), 0))
+
+    def _hide_prog(self):
+        try:
+            self.upd_prog.pack_forget()
+        except Exception:
+            pass
+
+    def _update_failed(self, msg):
+        self._update_busy = False
+        self._hide_prog()
+        self.status.configure(text="就绪")
+        messagebox.showerror(
+            "更新失败",
+            "%s\n\n可以打开发布页手动下载：\nhttps://github.com/%s/releases"
+            % (msg, UPDATE_REPO), parent=self.root)
+
+    def _update_ready(self, path, rel, done):
+        """下载完 → 校验包 → 起更新程序 → 自己退出"""
+        ver = updater.zip_version(path)
+        if not ver:
+            self._update_failed("下载到的包不完整（读不到版本信息），已丢弃。")
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            return
+        if update_check.parse_version(ver) != update_check.parse_version(rel["version"]):
+            self._update_failed("包里的版本是 %s，和发布页的 %s 对不上，已丢弃。"
+                                % (ver, rel["version"]))
+            return
+        self.lbl_upd_pct.configure(text="100%")
+        self._show_prog(done, done)
+        self.status.configure(text="正在替换为新版本 %s，界面马上重启…" % rel["version"])
+        try:
+            updater.spawn_apply(path, ROOT, log_cb=self._trace)
+        except Exception as exc:                            # noqa: BLE001
+            self._update_failed("启动更新程序失败：%s" % exc)
+            return
+        # 给日志线程一点时间落盘，然后退出主进程（更新程序在等这个 pid 消失）
+        self.root.after(700, self._quit_for_update)
+
+    def _quit_for_update(self):
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ 更新说明
     def _notes_ui(self):
@@ -2870,6 +2990,8 @@ def pick_dir_cli():
 
 
 def main(argv):
+    if argv and argv[0] == "--apply-update":
+        return updater.apply_cli(argv[1:])
     if argv and argv[0] == "--run":
         return run_script(argv[1], argv[2:])
     if argv and argv[0] == "--pickdir":
