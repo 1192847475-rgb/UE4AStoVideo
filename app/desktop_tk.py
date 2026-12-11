@@ -2701,19 +2701,18 @@ class App:
                  highlightthickness=0).pack()
 
     def show_notes(self, force=False):
-        """启动时的更新公告（MAA 那种）：首次运行或版本变了才弹一次。
+        """启动时的更新说明弹窗。
 
-        勾「以后不再提示」后永久静音；关窗口等同"看了，但不禁用"。
+        默认每次启动都弹（和 MAA 的通知一样，摆在那儿给你看）；
+        只有主动勾了「以后不再提示」才彻底不弹。
+        notes_seen 只用来决定标题写「欢迎使用」还是「更新说明」。
         """
         items = RELEASE_NOTES.get(APP_VERSION)
         if not items:
             return
         ui = self._notes_ui()
-        if not force:
-            if ui.get("notes_mute"):
-                return
-            if (ui.get("notes_seen") or "") == APP_VERSION:
-                return
+        if not force and ui.get("notes_mute"):
+            return
 
         first_time = not (ui.get("notes_seen") or "")
         dlg = tk.Toplevel(self.root)
