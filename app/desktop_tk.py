@@ -2655,6 +2655,7 @@ class App:
 
     def _update_done(self, rel, err):
         self._update_busy = False
+        self._hide_prog()          # 进度只在真正下载时才有，查完先保证干净
         try:
             self.root.configure(cursor="")
         except Exception:
@@ -2678,8 +2679,9 @@ class App:
             notes = notes[:600] + "…"
         msg = "检查到新版本 %s（当前 %s）。\n\n" % (rel["version"], APP_VERSION)
         if asset:
+            size_mb = float(asset.get("size") or 0) / 1048576.0
             msg += ("现在下载并更新？下载完会自动重启成新版，旧版本的多余文件一并清掉。\n"
-                    "安装包 %.1f MB。" % (float(asset.get("size") or 0) / 1048576.0))
+                    + ("安装包 %.1f MB。" % size_mb if size_mb else "安装包大小待下载时确定。"))
         else:
             msg += "这个版本没有可直接安装的包，只能打开发布页手动下载。"
         if notes:
@@ -2701,7 +2703,12 @@ class App:
         self._start_update(rel, asset)
 
     def _pick_asset(self, rel):
-        """优先挑 win64 的 zip 附件；没有就返回 None（退化成打开发布页）"""
+        """优先挑 win64 的 zip 附件。
+
+        API 被匿名限流时 releases/latest 拿不到附件列表（退化成网页跳转），
+        但 Release 附件的直链格式是固定的，这里按约定拼一个候选地址兜住，
+        大小未知（进度百分比等拿到 Content-Length 后再显示）。
+        """
         best = None
         for a in rel.get("assets") or []:
             name = (a.get("name") or "").lower()
@@ -2710,7 +2717,23 @@ class App:
             score = 1 if "win64" in name else 0
             if best is None or score > best[0]:
                 best = (score, a)
-        return best[1] if best else None
+        if best:
+            a = dict(best[1])
+            a["urls"] = [a["url"]]
+            return a
+
+        tag = rel.get("tag") or rel.get("version") or ""
+        if not tag:
+            return None
+        base = "https://github.com/%s/releases/download/%s/" % (UPDATE_REPO, tag)
+        # 打包脚本用 V0.4.1，tag 用 v0.4.1：附件名大小写得两个都试
+        names = []
+        for n in ("UE4AStoVideo_%s_win64.zip" % tag.upper(),
+                  "UE4AStoVideo_%s_win64.zip" % tag):
+            if n not in names:
+                names.append(n)
+        return {"name": names[0], "size": 0, "guess": True,
+                "url": base + names[0], "urls": [base + n for n in names]}
 
     def _start_update(self, rel, asset):
         self._update_busy = True
@@ -2721,15 +2744,22 @@ class App:
         self._show_prog(0, self._upd_total)
 
         def work():
-            try:
-                path, done, total = updater.download(
-                    asset["url"], dst,
-                    on_progress=lambda d, t: self._prog_async(d, t),
-                    ua="%s/%s" % (APP_NAME, APP_VERSION))
-            except Exception as exc:                       # noqa: BLE001
-                self.root.after(0, lambda: self._update_failed("下载失败：%s" % exc))
+            urls = asset.get("urls") or [asset.get("url")]
+            last = None
+            for u in urls:
+                if not u:
+                    continue
+                try:
+                    path, done, total = updater.download(
+                        u, dst,
+                        on_progress=lambda d, t: self._prog_async(d, t),
+                        ua="%s/%s" % (APP_NAME, APP_VERSION))
+                except Exception as exc:                   # noqa: BLE001
+                    last = exc
+                    continue
+                self.root.after(0, lambda p=path, d=done: self._update_ready(p, rel, d))
                 return
-            self.root.after(0, lambda: self._update_ready(path, rel, done))
+            self.root.after(0, lambda: self._update_failed("下载失败：%s" % last))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2749,10 +2779,16 @@ class App:
             self.upd_prog.pack(side="left", padx=(int(10 * self.S), 0))
 
     def _hide_prog(self):
+        """进度区只属于「正在下载」这一小段时间，其余时候整块藏起来"""
         try:
             self.upd_prog.pack_forget()
         except Exception:
             pass
+        for lbl in (getattr(self, "lbl_upd_pct", None), getattr(self, "lbl_upd_bytes", None)):
+            try:
+                lbl.configure(text="")
+            except Exception:
+                pass
 
     def _update_failed(self, msg):
         self._update_busy = False
