@@ -563,10 +563,11 @@ class App:
         cam.columnconfigure(0, weight=1)
         cam_head = tk.Frame(cam, bg=CARD)
         cam_head.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        ttk.Label(cam_head, text="机位", style="H2.TLabel").pack(side="left")
+        lbl_cam = ttk.Label(cam_head, text="机位", style="H2.TLabel")
+        lbl_cam.pack(side="left")
         self._q_hint(cam_head,
                      "每个预设自带 ?：悬停只看参数说明，点一下会演示这一档的取景效果。\n"
-                     "演示在右侧预览里逐帧切换，Esc 可随时停止。")
+                     "演示在右侧预览里逐帧切换，Esc 可随时停止。", label=lbl_cam)
 
         chips = tk.Frame(cam, bg=CARD)
         chips.grid(row=1, column=0, sticky="ew")
@@ -602,10 +603,10 @@ class App:
                                  command=self._clear_preset)
             rb.pack(side="left", padx=(0, 10))
             ToolTip(rb, mode_tip)
-        q3 = tk.Label(toggles, text="?", bg=CARD, fg=MUTED, font=("Microsoft YaHei UI", 9, "bold"),
+        q3 = tk.Label(toggles, text="?", bg=CARD, fg=ACCENT, font=("Microsoft YaHei UI", 9, "bold"),
                       cursor="hand2")
         q3.pack(side="left")
-        ToolTip(q3, mode_tip + "\n\n点一下看三种模式的动画对比")
+        ToolTip(q3, mode_tip + "\n\n点一下打开三种模式的动画演示（可手动前后翻）")
         q3.bind("<Button-1>", lambda _e: self._open_demo("mode"))
 
         # ---- 输出目录
@@ -614,12 +615,13 @@ class App:
         out.columnconfigure(0, weight=1)
         head2 = tk.Frame(out, bg=CARD)
         head2.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 6))
-        ttk.Label(head2, text="输出目录", style="H2.TLabel").pack(side="left")
+        lbl_out = ttk.Label(head2, text="输出目录", style="H2.TLabel")
+        lbl_out.pack(side="left")
         self._q_hint(head2,
                      "渲染出的 mp4 存到这里。\n"
                      "· 目录不存在会自动创建\n"
                      "· 同名文件直接覆盖，重渲同一个动作前不用手动删\n"
-                     "· 建议一个动作一个子文件夹，Reaper 对轨时好找")
+                     "· 建议一个动作一个子文件夹，Reaper 对轨时好找", label=lbl_out)
         self.v_out = tk.StringVar(value="")
         self.entry_out = ttk.Entry(out, textvariable=self.v_out, font=("Consolas", 9))
         self.entry_out.grid(row=1, column=0, sticky="ew", ipady=2)
@@ -670,7 +672,8 @@ class App:
         log.rowconfigure(1, weight=1)
         log_head = tk.Frame(log, bg=CARD)
         log_head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, int(6 * self.S)))
-        ttk.Label(log_head, text="日志", style="H2.TLabel").pack(side="left")
+        lbl_log = ttk.Label(log_head, text="日志", style="H2.TLabel")
+        lbl_log.pack(side="left")
         self.log_badge = tk.Label(log_head, text="", bg=CARD, fg="#d14343",
                                   font=("Microsoft YaHei UI", 8))
         self.log_badge.pack(side="left", padx=(int(8 * self.S), 0))
@@ -679,7 +682,7 @@ class App:
                      "· 红 = 失败 / 超时 / 路径错\n"
                      "· 黄 = 警告，不影响出片\n"
                      "· 绿 = 某个动作渲染完成\n"
-                     "右上「导出问题日志」会把标红行存成 txt，反馈问题时直接发它。")
+                     "右上「导出问题日志」会把标红行存成 txt，反馈问题时直接发它。", label=lbl_log)
         self.btn_export_log = ttk.Button(log_head, text="导出问题日志",
                                          command=self.export_bad_log)
         self.btn_export_log.pack(side="right")
@@ -702,14 +705,26 @@ class App:
 
         self._build_chips()
 
-    def _q_hint(self, parent, text, on_click=None):
-        """卡片标题后的问号：把长篇说明收进悬浮提示，界面上只留一个 ? """
-        q = tk.Label(parent, text="?", bg=CARD, fg=MUTED, cursor="hand2",
+    def _q_hint(self, parent, text, on_click=None, label=None):
+        """卡片标题后的说明。
+
+        没有点击行为的，说明直接挂到标题文字上（鼠标停在「机位」上就出提示），
+        界面上不再多画一个没用的 ? ；只有能点开演示的才留一个蓝色 ?，
+        和参数旁的问号保持一致。
+        """
+        if on_click is None:
+            if label is not None:
+                ToolTip(label, text)
+                try:
+                    label.configure(cursor="question_arrow")
+                except Exception:
+                    pass
+            return None
+        q = tk.Label(parent, text="?", bg=CARD, fg=ACCENT, cursor="hand2",
                      font=("Microsoft YaHei UI", 9, "bold"))
         q.pack(side="left", padx=(int(6 * self.S), 0))
         ToolTip(q, text)
-        if on_click:
-            q.bind("<Button-1>", lambda _e: on_click())
+        q.bind("<Button-1>", lambda _e: on_click())
         return q
 
     def _field(self, parent, col, label, var, kind, tip):

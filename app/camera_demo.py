@@ -109,6 +109,8 @@ class CameraDemo(tk.Toplevel):
         head, _, tail = kind.partition(":")
         self.kind = head if head in TEXTS else "az"
         self.pin_mode = int(tail) if (self.kind == "mode" and tail.isdigit()) else None
+        # 模式演示改成手动翻页：这里记当前是第几种，不再按时间自动轮播
+        self.mode_idx = self.pin_mode if self.pin_mode is not None else 0
         self.label = self.values.get("label") or ""
         self.target = None
         if self.kind == "preset":
@@ -132,19 +134,28 @@ class CameraDemo(tk.Toplevel):
         title, sub, footer = self._header()
         head = tk.Frame(self, bg=WHITE, padx=int(16 * self.S), pady=int(11 * self.S))
         head.pack(fill="x")
-        tk.Label(head, text=title, bg=WHITE, fg=INK,
-                 font=(FONT, 12, "bold"), anchor="w").pack(fill="x")
-        tk.Label(head, text=sub, bg=WHITE, fg=MUTED, font=(FONT, 9),
-                 anchor="w", justify="left").pack(fill="x", pady=(int(3 * self.S), 0))
+        self.lbl_title = tk.Label(head, text=title, bg=WHITE, fg=INK,
+                                  font=(FONT, 12, "bold"), anchor="w")
+        self.lbl_title.pack(fill="x")
+        self.lbl_sub = tk.Label(head, text=sub, bg=WHITE, fg=MUTED, font=(FONT, 9),
+                                anchor="w", justify="left")
+        self.lbl_sub.pack(fill="x", pady=(int(3 * self.S), 0))
 
         self.c = tk.Canvas(self, width=self.W, height=self.H, bg=WHITE,
                            highlightthickness=0)
         self.c.pack(padx=int(12 * self.S), pady=0)
 
+        # 模式演示：只有这一档才给「上一个 / 下一个」，其他参数的演示是连续动画
+        self.btn_prev = self.btn_next = None
+
         foot = tk.Frame(self, bg=WHITE, padx=int(16 * self.S), pady=int(9 * self.S))
         foot.pack(fill="x")
-        tk.Label(foot, text=footer, bg=WHITE, fg=MUTED, font=(FONT, 9),
-                 anchor="w", justify="left", wraplength=self.W).pack(fill="x")
+        self.lbl_foot = tk.Label(foot, text=footer, bg=WHITE, fg=MUTED, font=(FONT, 9),
+                                 anchor="w", justify="left", wraplength=self.W)
+        self.lbl_foot.pack(fill="x")
+
+        if self.kind == "mode":
+            self._build_nav()
 
         self.ox = self.W * 0.46
         self.oy = self.H * 0.63
@@ -183,16 +194,60 @@ class CameraDemo(tk.Toplevel):
                 footer = ("和默认相比只改了：%s。预设没有魔法，就是把这几项一次性填好。"
                           "虚线方框 = 成片取景范围，框里的角色占比就是成片里的样子。"
                           % ("、".join(changed) if changed else "没有改参数"))
-        elif self.kind == "mode" and self.pin_mode is not None:
-            title = "机位模式 · %s" % MODE_NAMES[self.pin_mode]
+        elif self.kind == "mode":
+            i = max(0, min(len(MODE_NAMES) - 1, self.mode_idx))
+            title = "机位模式 · %s" % MODE_NAMES[i]
             sub = ("相机固定，角色按根位移真实跑动 → 与双击 AS 打开的 Persona 预览一致"
-                   if self.pin_mode == 0 else
+                   if i == 0 else
                    ("相机固定，角色每帧被拉回原点踏步 → 看不到位移，只看得到肢体动作"
-                    if self.pin_mode == 1 else
+                    if i == 1 else
                     "相机每帧跟着角色重新取景 → 角色在画面里的大小和位置恒定"))
-            footer = ("地上的虚线是这段动画的真实位移轨迹；虚线方框 = 成片取景范围。"
-                      "预设按钮只是把机位模式这一项一并切好。")
+            footer = ("虚线方框 = 成片取景范围，框里的角色占比就是成片里的样子。"
+                      "用下面的按钮切换三种模式，不会自己往下滚动。")
         return title, sub, footer
+
+    # ------------------------------------------------------------ 翻页（模式演示）
+    def _build_nav(self):
+        nav = tk.Frame(self, bg=WHITE, padx=int(16 * self.S), pady=int(2 * self.S))
+        nav.pack(fill="x", pady=(0, int(10 * self.S)))
+        self.btn_prev = self._nav_button(nav, "← 上一个", -1)
+        self.btn_prev.pack(side="left")
+        self.btn_next = self._nav_button(nav, "下一个 →", +1)
+        self.btn_next.pack(side="right")
+        self._sync_nav()
+
+    def _nav_button(self, parent, text, delta):
+        b = tk.Button(parent, text=text, command=lambda: self._step(delta),
+                      bg="#eef1f6", fg=INK, activebackground="#dfe6f0",
+                      activeforeground=INK, font=(FONT, 9, "bold"),
+                      relief="flat", bd=0, highlightthickness=0,
+                      padx=int(14 * self.S), pady=int(5 * self.S),
+                      cursor="hand2", disabledforeground="#b6bcc6")
+        return b
+
+    def _step(self, delta):
+        i = self.mode_idx + delta
+        if 0 <= i < len(MODE_NAMES):
+            self._apply_mode(i)
+
+    def _apply_mode(self, i):
+        self.mode_idx = i
+        title, sub, footer = self._header()
+        self.lbl_title.configure(text=title)
+        self.lbl_sub.configure(text=sub)
+        self.lbl_foot.configure(text=footer)
+        self._sync_nav()
+
+    def _sync_nav(self):
+        """第一档只能往后翻，最后一档只能往前翻"""
+        if self.btn_prev is None:
+            return
+        for btn, off in ((self.btn_prev, self.mode_idx <= 0),
+                         (self.btn_next, self.mode_idx >= len(MODE_NAMES) - 1)):
+            try:
+                btn.configure(state="disabled" if off else "normal")
+            except Exception:
+                pass
 
     def _is_default_slot(self):
         """目标预设和默认参数完全相同（对齐预览 / 原地表演 / 跟随视角这几个镜头没动）"""
@@ -488,21 +543,13 @@ class CameraDemo(tk.Toplevel):
                 margin = a[4] + (b[4] - a[4]) * k
         elif kind == "mode":
             az, el, fov, margin = 22.0, 12.0, 78.0, 1.5
-            if self.pin_mode is not None:
-                # 只看这一个模式：相机行为固定，角色一直在走
-                phase = self.pin_mode
-                walk = (t / 3.4) % 1.0
-                path_x = -92.0 + 184.0 * walk
-                char_pos = (0.0 if phase == 1 else path_x, 0.0, 0.0)
-                if phase == 2:
-                    center = (char_pos[0], 0.0, 62.0)
-            else:
-                phase = int(t / 3.4) % 3
-                walk = (t % 3.4) / 3.4
-                path_x = -92.0 + 184.0 * walk
-                char_pos = (0.0 if phase == 1 else path_x, 0.0, 0.0)
-                if phase == 2:
-                    center = (char_pos[0], 0.0, 62.0)
+            # 不再按时间轮播：翻到哪一档就演哪一档，按钮才动
+            phase = self.mode_idx
+            walk = (t / 3.4) % 1.0
+            path_x = -92.0 + 184.0 * walk
+            char_pos = (0.0 if phase == 1 else path_x, 0.0, 0.0)
+            if phase == 2:
+                center = (char_pos[0], 0.0, 62.0)
 
         self._ground()
         self._axes()
