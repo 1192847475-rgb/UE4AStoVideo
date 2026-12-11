@@ -119,6 +119,7 @@ CARD = "#ffffff"
 LINE = "#e5e7eb"
 MUTED = "#6b7280"
 ACCENT = "#1668dc"
+ACCENT_HOVER = "#3b8ff0"
 OK = "#12805c"
 WARN = "#b45309"
 # Mesh 缩略图只活在这个进程里：关掉工具就整个删掉，不占用户的盘
@@ -674,6 +675,16 @@ class App:
         self.pbar = ttk.Progressbar(actions, mode="determinate", maximum=100, value=0)
         self.pbar.grid(row=1, column=1, columnspan=7, sticky="ew", pady=(6, 0))
 
+        # ---- 最底下：项目主页，点一下开浏览器（版本、源码、问题反馈都在这）
+        self.link_repo = tk.Label(pad, text="github.com/%s" % UPDATE_REPO, bg=BG,
+                                  fg=ACCENT, cursor="hand2",
+                                  font=("Microsoft YaHei UI", 9, "underline"))
+        self.link_repo.grid(row=6, column=0, pady=(0, int(2 * self.S)))
+        self.link_repo.bind("<Button-1>", lambda _e: self._open_repo())
+        self.link_repo.bind("<Enter>", lambda _e: self.link_repo.configure(fg=ACCENT_HOVER))
+        self.link_repo.bind("<Leave>", lambda _e: self.link_repo.configure(fg=ACCENT))
+        ToolTip(self.link_repo, "打开项目主页\n源码、历史版本、使用说明、问题反馈都在这里")
+
         # ---- 日志（放在 actions 之上？修正行号：日志占 row 4）
         log_outer, log = self._card(pad)
         log_outer.grid(row=4, column=0, sticky="nsew", pady=(int(10 * self.S), 0))
@@ -1211,6 +1222,14 @@ class App:
         self._trace("auto config from pid=%s project=%s" % (info.get("pid"), info.get("project")))
 
     # ------------------------------------------------------------ 动作
+    def _open_repo(self):
+        """底部那行地址：点一下开默认浏览器，失败就只把链接写进日志"""
+        url = "https://github.com/%s" % UPDATE_REPO
+        try:
+            webbrowser.open(url)
+        except Exception:
+            self._append_log(["打不开浏览器，手动访问 %s" % url])
+
     def set_status(self, text, kind=""):
         color = {"run": ACCENT, "ok": OK, "err": "#d14343"}.get(kind, "#c9ced6")
         self.status.configure(text=text, fg=MUTED if kind == "" else color)

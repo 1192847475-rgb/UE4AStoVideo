@@ -25,12 +25,16 @@ class UpdateError(Exception):
 
 
 def parse_version(text):
-    """'V0.4.1' / 'v0.4' / '0.4.1-beta' -> (0, 4, 1)；解析不出来给 (0, 0, 0)。"""
+    """'V0.4.1' / 'v0.4' / '0.4.1.2' -> 四段元组；解析不出来给 (0, 0, 0, 0)。
+
+    多留一段是因为补丁版可能写成 V0.4.1.2 —— 只比三段的话它和 V0.4.1 相等，
+    检查更新会永远说「已是最新」。
+    """
     nums = re.findall(r"\d+", str(text or ""))
     if not nums:
-        return (0, 0, 0)
-    nums = [int(n) for n in nums[:3]]
-    while len(nums) < 3:
+        return (0, 0, 0, 0)
+    nums = [int(n) for n in nums[:4]]
+    while len(nums) < 4:
         nums.append(0)
     return tuple(nums)
 
