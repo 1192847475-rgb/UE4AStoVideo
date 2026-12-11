@@ -131,6 +131,32 @@ def load_cfg():
         return json.load(fh)
 
 
+def save_paths(patch):
+    """把自动识别到的路径写回 settings.local.json（只动本工具自己的配置）
+
+    patch 形如 {"ue": {...}, "ffmpeg": {...}}，按节合并、其余字段原样保留。
+    不碰 ~/.gitconfig，也不碰任何 git 仓库里的配置。
+    """
+    doc = read_json(LOCAL_CFG) or {}
+    for sect, kv in (patch or {}).items():
+        if not isinstance(kv, dict):
+            continue
+        cur = doc.get(sect)
+        if not isinstance(cur, dict):
+            cur = {}
+        for k, v in kv.items():
+            if v:
+                cur[k] = v
+        doc[sect] = cur
+    try:
+        with open(LOCAL_CFG, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False, indent=2)
+    except Exception as exc:
+        add_log("写回路径配置失败: %s" % str(exc)[:120])
+        raise
+    return doc
+
+
 def missing_paths(cfg=None):
     """返回还没填的必填路径（中文名 + 配置键），空列表表示可以直接跑"""
     if cfg is None:

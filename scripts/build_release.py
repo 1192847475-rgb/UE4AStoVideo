@@ -54,6 +54,7 @@ FILES = (
     "scripts/ue_render.py",           # 渲染入口
     "scripts/ue_remote.py",           # 连 UE 编辑器
     "src/core/launcher.py",           # 子进程命令行
+    "src/core/detect_env.py",         # 自动识别 UE 引擎与工程
     "src/core/mp4_encoder.py",        # ffmpeg 编码
     "src/core/procutil.py",           # 隐藏子进程黑窗
     "src/adapters/ue426/render_jobs.py",  # 编辑器内逐帧渲染
@@ -72,17 +73,15 @@ UE4 Animation Sequence → MP4 批量导出　开发者：CYEK　适配引擎：
 
 ## 首次使用（3 步）
 
-1. 双击 `{exe}` 启动一次。工具会自动生成 `config/settings.local.json`，
-   顶部红字会列出还缺哪几项。
-2. 用记事本打开 `config/settings.local.json`，填这 4 个路径：
+1. **先打开 UE 编辑器并加载工程**（引擎和工程路径从它的进程里读，不用手填）。
+2. 双击 `{exe}` 启动，点任务列表上方红字右边的「**自动检测 UE**」。
+   检测到多个编辑器时会让你选一个；填好后红字变绿，关掉工具再打开就是满配置。
+3. 在 UE 里 Ctrl 多选 Animation Sequence → 点「读取选中 AS」。
 
-   - `ue.engine_root`：UE 引擎根目录（含 `Engine/Binaries` 的那一层）
-   - `ue.project_file`：要导出动画的 `.uproject`
-   - `ffmpeg.ffmpeg_exe`：ffmpeg.exe
-   - `ffmpeg.ffprobe_exe`：ffprobe.exe
-
-   路径用正斜杠写，例如 `"C:/UE/Engine"`。
-3. 关掉工具重新打开 → 在 UE 里 Ctrl 多选 AS → 点「读取选中 AS」。
+> 如果检测不到（编辑器是以管理员权限启动、或进程信息被安全软件挡住），
+> 也可以手动填 `config/settings.local.json` 里的 4 个路径：
+> `ue.engine_root`（含 `Engine/Binaries` 的那一层）、`ue.project_file`、
+> `ffmpeg.ffmpeg_exe`、`ffmpeg.ffprobe_exe`。
 
 ## 日常使用
 
@@ -116,9 +115,10 @@ runtime/         临时帧与日志，自动生成，可以随时删
 
 ## 常见问题
 
-- **读不到 AS**：确认编辑器已打开、工程已加载；确认 `settings.local.json` 里
-  `ue.engine_root` 和 `ue.project_file` 填对；工程需要开启 Python Editor Script Plugin
-  与 Editor Scripting Utilities。
+- **读不到 AS**：确认编辑器已打开、工程已加载；先点「自动检测 UE」重填一次路径；
+  工程需要开启 Python Editor Script Plugin 与 Editor Scripting Utilities。
+  红字里若出现「找不到插件 Python 目录」，说明 `ue.engine_root` 指错了层，
+  以「自动检测 UE」填进去的值为准。
 - **画面全黑**：多为 ffmpeg 路径错或编辑器被最小化。
 - **渲出来是灰模**：该角色 Mesh 的材质槽本身是空的（资产问题）。
 - **想换机位预设**：改 `config/camera_presets.json`，重启工具生效。

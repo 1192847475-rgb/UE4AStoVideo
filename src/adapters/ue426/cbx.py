@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """Content Browser 选中 AS -> 任务清单（不渲染、不改任何资产）
 
-在 UE4.26 编辑器内运行：
-    py G:/ASBatchExporter/src/adapters/ue426/cbx.py
+在 UE4.26 编辑器内运行（由工具自动调用，一般不用手跑）：
+    py <工具目录>/src/adapters/ue426/cbx.py
 
-产出：
-    G:/ASBatchExporter/runtime/jobs/selection_<时间戳>.json
-    G:/ASBatchExporter/runtime/jobs/latest.json
+产出（工具目录可换，路径由调用方注入）：
+    <工具目录>/runtime/jobs/selection_<时间戳>.json
+    <工具目录>/runtime/jobs/latest.json
 
 设计原则
 --------
@@ -21,8 +21,29 @@ import time
 
 import unreal
 
-ROOT = "G:/ASBatchExporter"
-JOBS_DIR = os.path.join(ROOT, "runtime", "jobs")
+def jobs_dir():
+    """任务清单输出目录（工具根/runtime/jobs）
+
+    在编辑器里是 exec 执行，脚本拿不到自己的 __file__，所以由调用方
+    （scripts/ue_remote.py）先把绝对路径塞进 builtins.ASBX_JOBS_DIR。
+    直接用 `py` 命令跑本文件时，才回退到按自身位置往上四层推算。
+    """
+    try:
+        import builtins
+        injected = getattr(builtins, "ASBX_JOBS_DIR", "")
+        if injected:
+            return injected.replace("/", os.sep)
+    except Exception:
+        pass
+    here = globals().get("__file__") or ""
+    if here and os.path.isfile(here):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.abspath(here)))))
+        return os.path.join(root, "runtime", "jobs")
+    return os.path.join(os.getcwd(), "runtime", "jobs")
+
+
+JOBS_DIR = jobs_dir()
 
 FPS = 60.0
 

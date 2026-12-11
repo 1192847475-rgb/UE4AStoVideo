@@ -20,31 +20,84 @@ import sys
 import time
 
 # 引擎插件自带的远程执行客户端（纯标准库，可外部直接 import）
-PLUGIN_SUBDIR = ("Plugins", "Experimental", "PythonScriptPlugin", "Content", "Python")
+# 插件可能落在几种位置，取决于引擎是「...\UE_4.26\Engine」还是「...\Editor\Engine\Engine」这种定制布局：
+#   <root>/Engine/Plugins/Experimental/PythonScriptPlugin/Content/Python   ← 公司定制包
+#   <root>/Plugins/Experimental/PythonScriptPlugin/Content/Python          ← ue.engine_root 直接指到 Engine 层
+#   以及 5.x 里去掉 Experimental 分组的写法
+PLUGIN_RELS = (
+    ("Engine", "Plugins", "Experimental", "PythonScriptPlugin", "Content", "Python"),
+    ("Plugins", "Experimental", "PythonScriptPlugin", "Content", "Python"),
+    ("Engine", "Plugins", "PythonScriptPlugin", "Content", "Python"),
+    ("Plugins", "PythonScriptPlugin", "Content", "Python"),
+)
 PLUGIN_PY = ""
 
 
-def plugin_py_dir():
-    """从本机配置推导插件 Python 目录，避免把引擎路径写死在代码里"""
-    rel = os.path.join(*PLUGIN_SUBDIR)
-    roots = []
+def _cfg_ue():
     cfg_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "config", "settings.local.json")
     try:
         with open(cfg_path, encoding="utf-8") as fh:
-            roots.append(json.load(fh).get("ue", {}).get("engine_root") or "")
+            return json.load(fh).get("ue") or {}
     except Exception:
-        pass
-    roots.append(os.environ.get("UE_ENGINE_ROOT", ""))
-    for root in roots:
-        if root:
-            cand = os.path.join(root.replace("/", os.sep), rel)
+        return {}
+
+
+def plugin_py_dir():
+    """从本机配置推导插件 Python 目录，避免把引擎路径写死在代码里
+
+    不假设 engine_root 下面就直接是 Plugins：先按几种常见相对位置试，
+    再从 editor_exe 往上一层层试（定制引擎目录层数不固定），最后在
+    engine_root 下扫一层 <任意目录>/Plugins/... 兜底。
+    """
+    ue = _cfg_ue()
+    roots = [ue.get("engine_root") or "",
+             os.environ.get("UE_ENGINE_ROOT", ""),
+             os.environ.get("UE_ENGINE_ROOT_DIR", "")]
+    roots = [r.replace("/", os.sep) for r in roots if r]
+
+    def probe(base):
+        if not base or not os.path.isdir(base):
+            return ""
+        for rel in PLUGIN_RELS:
+            cand = os.path.join(base, *rel)
             if os.path.isdir(cand):
                 return cand
-    return os.path.join((roots[0] or "").replace("/", os.sep), rel)
+        return ""
+
+    for root in roots:
+        hit = probe(root)
+        if hit:
+            return hit
+        try:                      # 兜底：<root>/<某一层>/Plugins/...
+            for name in os.listdir(root):
+                hit = probe(os.path.join(root, name))
+                if hit:
+                    return hit
+        except OSError:
+            pass
+
+    # 从编辑器 exe 往上找，最贴近实际安装位置
+    exe = (ue.get("editor_exe") or "").replace("/", os.sep)
+    if exe:
+        d = os.path.dirname(exe)
+        for _ in range(8):
+            hit = probe(d)
+            if hit:
+                return hit
+            parent = os.path.dirname(d)
+            if parent == d:
+                break
+            d = parent
+
+    base = roots[0] if roots else ""
+    return os.path.join(base, *PLUGIN_RELS[0])
 
 MODE_EXEC_FILE = "ExecuteFile"
 MODE_EVAL = "EvaluateStatement"
+
+# 本工具根目录（scripts/ue_remote.py 的上两层），用来定位输出目录 runtime/jobs
+TOOL_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # 安全限制：组播会把整个办公室的开发机都发现出来（实测能看到同事机器）。
 # 默认只允许操作【本机】节点，避免误连别人的编辑器。
@@ -144,6 +197,15 @@ def main():
             if not os.path.isfile(a.file):
                 print("!! 文件不存在: %s" % a.file)
                 return 2
+            # 被执行的脚本在编辑器里是 exec 运行的，拿不到自己的 __file__，
+            # 也就不知道自己属于哪个工具目录。先把输出目录塞进 builtins，
+            # 脚本（如 cbx.py）读它就知道该把 json 写到哪里。
+            jobs = os.path.join(TOOL_ROOT, "runtime", "jobs").replace("\\", "/")
+            inject = "import builtins; builtins.ASBX_JOBS_DIR = %r" % jobs
+            try:
+                session.run_command(inject, exec_mode=MODE_EVAL)
+            except Exception as exc:
+                print("!! 注入输出目录失败（继续执行）: %s" % exc)
             print("执行文件: %s" % a.file)
             res = session.run_command(a.file.replace("\\", "/"), exec_mode=MODE_EXEC_FILE)
         elif a.eval:

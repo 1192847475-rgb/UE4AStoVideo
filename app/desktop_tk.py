@@ -75,7 +75,17 @@ def run_script(rel, argv):
         runpy.run_path(path, run_name="__main__")
     except SystemExit as exc:
         code = exc.code
-        return code if isinstance(code, int) else (0 if code is None else 1)
+        if isinstance(code, int):
+            return code
+        if code is not None:
+            # 脚本用 SystemExit("一句话") 退出时，消息默认会被吞掉、
+            # 调用方只看到退出码 1：写进 stderr，父进程才拿得到原因
+            try:
+                sys.stderr.write(str(code).strip() + "\n")
+                sys.stderr.flush()
+            except Exception:
+                pass
+        return 0 if code is None else 1
     return 0
 
 
@@ -94,6 +104,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import camera_demo
 import gifmeta
+import detect_env
 import gui_server
 import update_check
 from version import APP_NAME, APP_VERSION, UPDATE_REPO
@@ -354,6 +365,10 @@ class App:
         root.configure(bg=BG)
         self._init_style()
         self._build()
+        try:
+            root.after(1200, self._log_layout)
+        except Exception:
+            pass
         self._apply_preset(self.presets[0] if self.presets else None)
         self._load_config()
         self._render_tasks()          # 空列表也要先写一行提示，不是"没有读到选中项"
@@ -465,6 +480,17 @@ class App:
         self.task_hint = ttk.Label(task, text="先在 Content Browser 里 Ctrl 多选 AS，再点右上角读取",
                                    style="Muted.TLabel")
         self.task_hint.grid(row=0, column=0, sticky="w", pady=(0, 6))
+        # 提示里的路径清单可能很长：按卡片宽度折行，否则会把整行撑宽、
+        # 把右边的按钮挤出窗口（实测 1195 宽的窗口就会截断）
+        task.bind("<Configure>", self._on_task_resize)
+        # 自动识别：读运行中的编辑器进程 → 选一个 → 把引擎/工程/ffmpeg 路径写进配置
+        self.btn_detect = ttk.Button(task, text="自动检测 UE", style="Chip.TButton",
+                                     command=self.detect_ue)
+        self.btn_detect.grid(row=0, column=1, sticky="e", pady=(0, 6))
+        ToolTip(self.btn_detect,
+                "从本机正在运行的 UE 编辑器里读出引擎与工程路径，自动填进配置\n"
+                "· 只读查询进程的启动参数，不改任何 git 配置\n"
+                "· 先打开带工程的编辑器（不是启动器），再点这里")
         cols = ("no", "name", "dur", "frames", "mesh", "state")
         tree_box = tk.Frame(task, bg=CARD)
         tree_box.grid(row=1, column=0, sticky="nsew")
@@ -948,6 +974,162 @@ class App:
                 fg="#d14343")
         # 分辨率/帧率保持界面默认（720p30 预览档），不再被配置文件覆盖，
         # 否则每次启动都会被拉回 1080p60，慢得让人以为卡死
+
+    def _log_layout(self):
+        """排查用：窗口与右侧按钮的真实位置（打包后看不到控制台，只能落盘）"""
+        try:
+            r = self.root
+            x0 = r.winfo_rootx()
+            self._trace(
+                "layout win=%dx%d req=%dx%d S=%.2f dpi=%.0f | load rootx=%d..%d | detect rootx=%d..%d"
+                % (r.winfo_width(), r.winfo_height(), r.winfo_reqwidth(), r.winfo_reqheight(),
+                   self.S, float(r.winfo_fpixels("1i")),
+                   self.btn_load.winfo_rootx() - x0,
+                   self.btn_load.winfo_rootx() - x0 + self.btn_load.winfo_width(),
+                   self.btn_detect.winfo_rootx() - x0,
+                   self.btn_detect.winfo_rootx() - x0 + self.btn_detect.winfo_width()))
+        except Exception:
+            pass
+
+    def _on_task_resize(self, evt):
+        """任务卡宽度变了就把提示文字的折行宽度跟着改（给右边的按钮留位置）"""
+        try:
+            reserve = self.btn_detect.winfo_reqwidth() + 28
+        except Exception:
+            reserve = 130
+        self.task_hint.configure(wraplength=max(240, evt.width - reserve))
+
+    # ------------------------------------------------------------ 自动识别
+    def detect_ue(self):
+        """点按钮：列出本机正在运行的 UE 编辑器，选一个就把路径写进配置"""
+        if getattr(self, "_detect_busy", False):
+            return
+        self._detect_busy = True
+        self.btn_detect.state(["disabled"])
+        self.btn_detect.configure(text="检测中…")
+        self.task_hint.configure(text="正在查询本机运行中的 UE 编辑器…", style="Muted.TLabel")
+        self.set_status("检测编辑器…", "run")
+
+        def work():
+            try:
+                items = detect_env.list_editors()
+                self.root.after(0, lambda: self._detect_done(items, ""))
+            except Exception as exc:
+                self.root.after(0, lambda: self._detect_done([], str(exc)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _detect_done(self, items, err):
+        self._detect_busy = False
+        try:
+            self.btn_detect.state(["!disabled"])
+            self.btn_detect.configure(text="自动检测 UE")
+        except Exception:
+            pass
+        if err:
+            self.task_hint.configure(text="检测失败：%s" % err[:110], style="Warn.TLabel")
+            self.set_status("检测失败", "err")
+            return
+        if not items:
+            msg = ("没有找到正在运行的 UE 编辑器。\n\n"
+                   "请先打开 UE 编辑器并加载工程（例如 RED.uproject），再点一次「自动检测 UE」。")
+            try:
+                engines = detect_env.list_engines()
+            except Exception:
+                engines = []
+            if engines:
+                msg += "\n\n注册表里记录了 %d 个引擎安装：\n%s" % (
+                    len(engines), "\n".join(e.get("engine_root", "") for e in engines[:5]))
+            messagebox.showinfo("没有检测到编辑器", msg, parent=self.root)
+            self.task_hint.configure(
+                text="没有检测到运行中的编辑器 —— 打开工程后再点「自动检测 UE」",
+                style="Warn.TLabel")
+            self.set_status("未检测到编辑器")
+            return
+        pick = items[0] if len(items) == 1 else self._pick_editor(items)
+        if pick is None:
+            self.set_status("已取消")
+            self._load_config()
+            self.cfg_missing = gui_server.missing_paths()
+            self._render_tasks()
+            return
+        self._apply_env(pick)
+
+    def _pick_editor(self, items):
+        """多个 UE 进程同时在跑时，让用户挑一个作为配置来源；取消返回 None"""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("选择要配置的 UE 编辑器")
+        dlg.configure(bg=BG)
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        tk.Label(dlg, text="检测到 %d 个 UE 进程，选一个作为配置来源：" % len(items),
+                 bg=BG, fg="#1f2328", font=FONT).pack(anchor="w", padx=16, pady=(14, 8))
+        var = tk.StringVar(value="0")
+        for i, it in enumerate(items):
+            head = it.get("project_name") or "（未加载工程）"
+            ttk.Radiobutton(
+                dlg, text="%s   ·   pid %s   ·   %s" % (head, it.get("pid"),
+                                                       it.get("version") or "版本未知"),
+                value=str(i), variable=var).pack(anchor="w", padx=20)
+            tk.Label(dlg, text=it.get("engine_root") or "引擎目录未识别", bg=BG, fg=MUTED,
+                     font=("Consolas", 9)).pack(anchor="w", padx=(42, 16))
+        result = {"pick": None}
+
+        def ok():
+            try:
+                result["pick"] = items[int(var.get())]
+            except Exception:
+                result["pick"] = None
+            dlg.destroy()
+
+        bar = tk.Frame(dlg, bg=BG)
+        bar.pack(fill="x", padx=16, pady=(12, 14))
+        ttk.Button(bar, text="使用这个", command=ok).pack(side="right")
+        ttk.Button(bar, text="取消", style="Chip.TButton",
+                   command=dlg.destroy).pack(side="right", padx=(0, 8))
+        dlg.bind("<Return>", lambda _e: ok())
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - dlg.winfo_width()) // 2)
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - dlg.winfo_height()) // 3)
+        dlg.geometry("+%d+%d" % (x, y))
+        dlg.grab_set()
+        self.root.wait_window(dlg)
+        return result["pick"]
+
+    def _apply_env(self, info):
+        """把选中的编辑器信息写进 config/settings.local.json，然后重新读一遍配置"""
+        try:
+            patch = detect_env.to_patch(info)
+            if not patch.get("ue"):
+                raise RuntimeError("没有从这个进程里读到引擎路径，可能权限不足")
+            gui_server.save_paths(patch)
+        except Exception as exc:
+            messagebox.showerror("写入配置失败", str(exc)[:300], parent=self.root)
+            self.set_status("写入配置失败", "err")
+            return
+        self._load_config()
+        self.cfg_missing = gui_server.missing_paths()
+        self._render_tasks()
+        if self.cfg_missing:
+            self.task_hint.configure(
+                text="已填入 UE 路径，还缺：%s" % "、".join(self.cfg_missing),
+                style="Warn.TLabel")
+            self.set_status("还缺 %d 项" % len(self.cfg_missing), "err")
+            return
+        parts = []
+        if info.get("project_name"):
+            parts.append("工程 %s" % info["project_name"])
+        if info.get("engine_root"):
+            parts.append("引擎 %s" % info["engine_root"])
+        if patch.get("ffmpeg"):
+            parts.append("ffmpeg 已找到")
+        self.task_hint.configure(
+            text="已自动配置：%s（来源：运行中的编辑器 pid %s）"
+                 % ("、".join(parts), info.get("pid")),
+            style="Muted.TLabel")
+        self.set_status("配置已写入", "ok")
+        self._trace("auto config from pid=%s project=%s" % (info.get("pid"), info.get("project")))
 
     # ------------------------------------------------------------ 动作
     def set_status(self, text, kind=""):
