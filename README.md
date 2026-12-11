@@ -1,22 +1,23 @@
-# UE4AStoVideo · V0.4
+# UE4AStoVideo · V0.4.1
 
-把 UE4 的 **Animation Sequence（AS）** 批量导出成 MP4，用于 Reaper 里做音效设计与时间轴对齐。
+把 UE 的 **Animation Sequence（AS）** 批量导出成 MP4，用于 Reaper 里做音效设计与时间轴对齐。
 单文件绿色版：双击 `UE4AStoVideo.exe` 即用，原生窗口，不弹浏览器。
 
 ## 下载使用（不需要懂代码）
 
 **[➜ 下载最新版](https://github.com/1192847475-rgb/UE4AStoVideo/releases/latest)**
 
-下载 `UE4AStoVideo_V0.4.0_win64.zip`，解压到任意目录，双击 `UE4AStoVideo.exe`。
-首次启动会自动生成配置模板，按提示填 4 个路径即可（见「首次使用」）。
+下载 `UE4AStoVideo_V0.4.1_win64.zip`，解压到任意目录，双击 `UE4AStoVideo.exe`。
+首次启动点右上角 **「自动检测 UE」**——它会读取正在运行的编辑器进程，把引擎、工程、ffmpeg 路径一次填好；
+读不到再按提示手动补（见「首次使用」）。**装了旧版的不用重新下载**，点标题旁的伊蕾娜即可应用内更新。
 
 > 下面这些内容只对**改代码的人**有用；只想用工具的话，下载上面那个 zip 就够了。
-> 本仓库是**开发库**，不含 exe（10 MB 二进制不进 git），clone 下来只有源码。
+> 本仓库是**开发库**，不含 exe（11 MB 二进制不进 git），clone 下来只有源码。
 
 | | |
 |---|---|
 | **开发者** | CYEK |
-| **当前版本** | V0.4.0 |
+| **当前版本** | V0.4.1 |
 | **适配引擎** | UE 4.26 / 4.27（4.26.2 实测；5.x 不支持） |
 | **输出规格** | 1280×720 或 1920×1080 / 30 或 60 FPS / H.264 / yuv420p / CRF 18 / 无音轨 |
 | **渲染路线** | SceneCapture2D 逐帧确定性渲染 + FFmpeg 编码（不依赖 MRV/MRQ，不创建关卡资产） |
@@ -30,8 +31,9 @@
 | v0.2 | 2026-12-09 | 原生窗口替代网页壳、方位角/时长/双模型修复、输出目录外置 |
 | **V0.3** | **2026-12-10** | **Mesh 选择面板 + 缩略图池、机位演示动画、中断渲染、批量提示音收敛、启动不抢编辑器** |
 | **V0.3.1** | **2026-12-10** | **首次使用零配置：自动生成 settings.local.json 并列出待填项；开发库/使用库分离** |
-| **V0.3.2** | **2026-12-10** | **双击 `打包发布.bat` 一键打包 + 发布；打包后自动清理中间产物（开发库稳定在 31 MB）** |
+| **V0.3.2** | **2026-12-10** | **双击 `打包发布.bat` 一键打包 + 发布；打包后自动清理中间产物** |
 | **V0.4.0** | **2026-12-10** | **更名 UE4AStoVideo、自定义应用图标、标题旁一键检查更新（伊蕾娜动画）、演示里加翻书 GIF、发布到 GitHub Releases（源码库与使用版正式分离）** |
+| **V0.4.1** | **2026-12-11** | **应用内自动更新（下载进度 + 自动重启 + 清理旧版）、自动检测 UE、更新公告加封面图、界面底部项目主页链接、修复「读取选中 AS」误报编辑器未打开** |
 
 ## 主要功能
 
@@ -46,9 +48,10 @@
 
 - 8 档机位预设（对齐预览 / 原地表演 / 3/4 侧前 / 纯侧面 / 俯视 / 特写 / 广角 …），一键套用。
 - 手动可调：方位角 `az`、仰角 `el`、视野角 `fov`、留白 `margin`、根位移 `raw`、跟随 `follow`、自动拟合开关。
-- 每个参数后面跟一个 `?`，点开是白底三维演示动画：相机怎么走、取景框怎么变、`r` 半径怎么量，都画出来。
+- 每个参数后面跟一个蓝色 `?`，点开是白底三维演示动画：相机怎么走、取景框怎么变、`r` 半径怎么量，都画出来。
 - **每个预设各有一个 `?`**：只演「对齐预览（默认参数）→ 这一档」的过渡，底部标明「和默认相比只改了哪几项」。
-- 主教程（「?」引导）是**手动下一步**，不会自己跑；跳过与下一步并列。
+- **机位模式演示改为手动翻页**：底部「← 上一个」「下一个 →」按顺序切三档（保留位移 / 原地表演 / 跟随视角），逆着来就禁用，不会自己轮播。
+- 主教程（「?」引导）同样是**手动下一步**，跳过与下一步并列。
 
 ### 3. Mesh 选择 + 缩略图预渲染
 
@@ -69,16 +72,24 @@
   - 收尾弹出「渲染已中断」清单：`✓ 已完成 N 个 / ✗ 已中断 1 个 / — 未开始 N 个`；
   - 日志里 `✗ 中断: AS_xxx（第 3/6 个）` 标红加粗，可用「导出问题日志」留档排查卡住的动画。
 
-### 5. 其他
+### 5. 更新与首次使用
 
-- **一键检查更新**：标题右边的伊蕾娜点一下就查——有新版本问「是否前往下载」，
-  没有就提示「已是最新版本」，断网或仓库不开公开会说明原因，不误报。
-  走 GitHub API，被限流时自动退到 `releases/latest` 的网页跳转，两条路都失败才报错。
+- **应用内自动更新**：点标题右侧的伊蕾娜检查更新，有新版直接问「现在下载并更新？」。
+  - 确认后界面内下载，伊蕾娜引导文字右侧实时显示**上行百分比、下行 `已下载 / 总大小`**（只在下载时出现，其余时候整块收起）；
+  - 下完先校验 zip 内的 manifest 版本与发布页是否一致，不一致直接丢弃；
+  - 校验通过后把自身复制到 `%TEMP%`，等主进程退出再解压覆盖（跳过 `config/settings.local.json`），**自动拉起新版**；
+  - 上一版多出来的文件（旧 exe、旧脚本、临时帧）由**新版启动时按清单差集清掉**，用户自己放的东西不碰；
+  - 正在渲染时拒绝更新（会替换程序文件）。
+  - 查更新走 GitHub API，匿名被限流时自动退到 `releases/latest` 的网页跳转；连附件列表都拿不到时按 Release 附件直链再试，几条路都失败才如实报错。
+- **自动检测 UE**：右上角按钮，读取正在运行的编辑器进程（可执行路径 + 命令行），自动填 `engine_root` / `project_file` / `editor_exe` / `cmd_exe` / ffmpeg。
+  不用猜目录层级、不用手动复制路径；多个编辑器同时在跑会列出来让你选。只用本机进程信息，不做跨机器探测。
+- **启动更新公告**：每次启动弹一次，标题按「欢迎使用 / 更新说明」区分，左侧配封面图，逐条列出本版改动，底部可勾「以后不再提示」（勾了永久静音，`notes_seen` 只决定标题）。
+- **界面最下方常驻项目主页链接**：`github.com/…/UE4AStoVideo`，蓝色下划线，点一下打开浏览器。
 - **教程动画**：点标题旁的 ? 走流程演示时，右下角会翻书陪看，演示结束即收掉。
 - **启动不自动读 AS**：打开工具不碰编辑器，点「读取选中 AS」才去读。
 - 导出前核对：所选 Mesh 与任务清单不一致会拦下并提示，避免「选的和导出的是两个模型」。
 - 统一子进程封装（`src/core/procutil.py`），不弹黑窗。
-- 标题下方固定显示当前版本与适配引擎版本。
+- 双击启动时窗口会主动置顶，不再出现「点了没反应」。
 
 ## 开发库 / 使用库分离
 
@@ -98,10 +109,10 @@ python scripts\build_exe.py       :: 1. 打包 exe（必须用带 tkinter 的解
 python scripts\build_release.py   :: 2. 生成使用库，默认输出到 ..\UE4AStoVideo
 ```
 
-- 使用库内容固定清单：exe + 4 个 scripts + 3 个 src/core + 2 个 ue426 + 3 个 config + `使用说明.md`，
-  清单写在 `scripts/build_release.py` 的 `FILES` 里，加新脚本要同步。
-- 使用库根目录会写 `.release.json` 标记；重建时只清空带标记的目录，`--dst` 打错不会删到别的文件。
-- 更新流程：改源码 → 跑上面两条命令 → 把新的使用库目录整体替换给使用者（或只覆盖 exe + scripts + src）。
+- 使用库内容固定清单（共 18 个文件）：exe + 4 个 scripts + 6 个 `src/core` + 2 个 ue426 + 3 个 config + `assets/icon.ico` + `使用说明.md`，
+  清单写在 `scripts/build_release.py` 的 `FILES` 里，加新脚本要同步（`updater.py` / `selfclean.py` / `detect_env.py` 都是必须的，缺了更新或清理会失效）。
+- 使用库根目录会写 `.release.json` 标记和 `manifest.json` 清单；重建时只清空带标记的目录，`--dst` 打错不会删到别的文件。
+- 重建时会先把 `config/settings.local.json` 读进内存、拷完再写回，**升级不用重填路径**。
 - 使用库里的 `config/settings.local.json` 由首次启动自动生成，重装不会带个人路径。
 
 ## 环境要求
@@ -113,68 +124,76 @@ python scripts\build_release.py   :: 2. 生成使用库，默认输出到 ..\UE4
 | FFmpeg + ffprobe | 编码与时长校验，需带 libx264，两者必须同一发行版 |
 | Python 3.11（**必须带 tkinter**）+ 无第三方包 | 只在跑源码版或自己打包时需要；全部标准库，没有 requirements.txt |
 
-仓库里**不含** `UE4AStoVideo.exe`（10 MB 二进制不入库）。拉下来有两种用法：
+仓库里**不含** `UE4AStoVideo.exe`（11 MB 二进制不入库）。拉下来有两种用法：
 
 - **有 exe**：把 `UE4AStoVideo.exe` 放到仓库根目录，双击即用（exe 会读同级 `scripts/`、`config/`、`src/`，所以必须和源码放一起，不能单独挪走）。
 - **没 exe**：装好带 tkinter 的 Python，双击 `UE4AStoVideo.bat` 源码启动。
 
-## 首次使用（3 步）
+## 首次使用（2 步）
 
-1. **先启动一次工具**。它会发现没有 `config/settings.local.json`，自动从 `config/settings.local.example.json` 复制一份（路径全空），提示行红字列出还缺哪几项。
-2. **填 4 个路径** 到 `config/settings.local.json`：`ue.engine_root`、`ue.project_file`、`ffmpeg.ffmpeg_exe`、`ffmpeg.ffprobe_exe`（其余保持默认即可；`python_exe` 只有用 `.bat` 启动才需要）。
-3. **重启工具** → 在 UE 里选好 AS → 点「读取选中 AS」。
+1. **先启动一次工具**。它会发现没有 `config/settings.local.json`，自动从模板复制一份（路径全空），提示行红字列出还缺哪几项。
+2. **点右上角「自动检测 UE」**（编辑器保持打开）：选一个编辑器进程 → 引擎根、工程文件、`UnrealEditor-Cmd.exe`、ffmpeg 一次填好 → 点「写入配置」。
+   如果检测不到（编辑器没开、或用的是不常见的安装方式），再手动填这 4 个路径：`ue.engine_root`、`ue.project_file`、`ffmpeg.ffmpeg_exe`、`ffmpeg.ffprobe_exe`。
 
-`settings.local.json` 已在 `.gitignore` 里，填了个人路径也不会被提交。
+之后在 UE 里选好 AS → 点「读取选中 AS」即可。`settings.local.json` 已在 `.gitignore` 里，填了个人路径也不会被提交。
 
 ## 快速开始
 
-1. 打开 UE 编辑器并加载工程（`RED.uproject`）。
+1. 打开 UE 编辑器并加载目标工程。
 2. 在 Content Browser 里 Ctrl 多选要导出的 AS。
 3. 双击 `UE4AStoVideo.exe`。
 4. 点「读取选中 AS」→ 需要换模型的点「选择 Mesh」→ 选机位预设 → 「开始渲染」。
-5. mp4 落在输出目录（默认外置到 `G:\渲染测试`，可在界面改）。
+5. mp4 落在输出目录（建议放工程外，界面上可改）。
 
 命令行方式（无 exe 时）：
 
 ```bat
 UE4AStoVideo.bat                  :: 启动窗口（Python 入口）
-渲染选中AS.bat                  :: 纯控制台批量跑 run_pipeline.py
+渲染选中AS.bat                    :: 纯控制台批量跑 run_pipeline.py
 ```
 
 ## 目录结构
 
 ```
-打包发布.bat            双击 = 打包 exe + 生成使用库
-发布 Release.bat        双击 = 生成 zip + 建 GitHub Release 并上传（需先登录 GitHub）
-UE4AStoVideo.bat          源码启动窗口（没 exe 时用）
-渲染选中AS.bat          纯控制台批量跑
-app/desktop_tk.py       主界面（tkinter 原生窗口）
-app/camera_demo.py      机位原理演示动画
-app/ui/                 早期网页界面（备用入口，gui_server.py 独立启动时才用）
-assets/icon.ico         应用图标（16~256 七个尺寸合一）
-assets/icon_source.jpg  图标源图，改图标用 scripts/make_icon.py 重生成
-scripts/gui_server.py   渲染调度（供界面调用；也能独立起网页服务）
-scripts/run_pipeline.py 批量流水线：渲染 → 逐条编码 → 收尾
-scripts/ue_render.py    渲染入口，调 UE 内的执行脚本
-scripts/ue_remote.py    连 UE 编辑器（远程执行 Python）
-scripts/ue_agent.py     旧常驻方案（未进发布清单，主流程不用）
-scripts/run_probe.py    诊断：环境探测（读不到 AS 时用）
+打包发布.bat             双击 = 打包 exe + 生成使用库
+发布 Release.bat         双击 = 生成 zip + 建 GitHub Release 并上传（需先登录 GitHub）
+UE4AStoVideo.bat         源码启动窗口（没 exe 时用）
+渲染选中AS.bat           纯控制台批量跑
+app/desktop_tk.py        主界面（tkinter 原生窗口）
+app/camera_demo.py       机位原理演示动画
+app/ui/                  早期网页界面（备用入口，gui_server.py 独立启动时才用）
+assets/icon.ico          应用图标（16~256 七个尺寸合一）
+assets/notice_box*.png   更新公告封面图（208/312/416 三档预缩，按 DPI 挑）
+assets/update_elaina.gif 标题旁检查更新的动画（整帧化，避免色彩跳变）
+assets/tutorial_flipbook.gif 教程里的翻书动画
+scripts/gui_server.py    渲染调度（供界面调用；也能独立起网页服务）
+scripts/run_pipeline.py  批量流水线：渲染 → 逐条编码 → 收尾
+scripts/ue_render.py     渲染入口，调 UE 内的执行脚本
+scripts/ue_remote.py     连 UE 编辑器（远程执行 Python）
+scripts/ue_agent.py      旧常驻方案（未进发布清单，主流程不用）
+scripts/run_probe.py     诊断：环境探测（读不到 AS 时用）
 scripts/run_render_probe.py 诊断：最小渲染验证（画面全黑时用）
-scripts/build_exe.py    打包 exe（必须用带 tkinter 的解释器），打完自动清 build/dist
+scripts/build_exe.py     打包 exe（必须用带 tkinter 的解释器），打完自动清 build/dist
 scripts/build_release.py 生成使用库目录（只含运行必需文件）
 scripts/publish_release.py 打 zip 并发布到 GitHub Releases
-scripts/make_icon.py    从源图生成多尺寸图标
-src/core/               与 UE 无关的通用逻辑（编码、子进程、启动）
-src/adapters/ue426/     UE 4.26 实现；换 UE5 只需替换这一层
-config/                 配置（含个人路径的 settings.local.json 不入库）
-docs/                   测试用例与排查手册
-runtime/                临时帧、缩略图池、日志（整目录不入库，删了会自动重建）
-.buildtools/            本机 PyInstaller 副本，打包用，不入库（删了下次打包要联网装）
+scripts/make_icon.py     从源图生成多尺寸图标
+src/core/version.py      版本号唯一真源（界面、打包、zip 名、tag 都读它）
+src/core/update_check.py 检查更新（API → releases/latest 网页兜底）
+src/core/updater.py      应用内下载、校验、替换、重启
+src/core/detect_env.py   从运行中的进程识别引擎/工程/ffmpeg
+src/core/selfclean.py    升级后按清单差集清理旧版残留
+src/core/gifmeta.py      GIF 帧延时解析（Tk 拿不到）
+src/core/                其余与 UE 无关的通用逻辑（编码、子进程、启动）
+src/adapters/ue426/      UE 4.26 实现；换 UE5 只需替换这一层
+config/                  配置（含个人路径的 settings.local.json 不入库）
+docs/                    测试用例与排查手册
+runtime/                 临时帧、缩略图池、日志、下载缓存（整目录不入库）
+.buildtools/             本机 PyInstaller 副本，打包用，不入库（删了下次打包要联网装）
 ```
 
 ## 发布（源码库 / 使用版分离）
 
-本仓库只放源码（约 430 KB），**exe 不进 git**——二进制没法 diff，每次改动都存一份完整副本，
+本仓库只放源码，**exe 不进 git**——二进制没法 diff，每次改动都存一份完整副本，
 几十个版本后仓库会涨到几百 MB，clone 越来越慢。给别人用的软件走 GitHub Releases 的附件：
 
 ```bat
@@ -188,12 +207,14 @@ runtime/                临时帧、缩略图池、日志（整目录不入库�
 |---|---|
 | `python scripts/build_exe.py` | 打包 exe |
 | `python scripts/build_release.py` | 生成使用版目录 |
-| `python scripts/publish_release.py` | 只生成 `dist_release\UE4AStoVideo_V0.4.0_win64.zip` |
-| `python scripts/publish_release.py --upload` | 打 tag、建 Release、上传附件 |
+| `python scripts/publish_release.py` | 只生成 `dist_release\UE4AStoVideo_V0.4.1_win64.zip` |
+| `python scripts/publish_release.py --upload` | 打 tag、建 Release、上传附件（同名附件会先删再传） |
 
-- 版本号只有一处：`scripts/build_release.py` 的 `VERSION`，使用说明、zip 名、tag 都跟着它走。
+- 版本号只有一处真源：`src/core/version.py` 的 `APP_VERSION`，界面、exe、zip 名、tag、公告全部读它。
+- 发布说明从同一文件的 `RELEASE_NOTES` 生成，不用手写两遍。
 - 凭据从 git 的凭据管理器读，不写在任何文件里；第一次需要先手动 `git push` 登录一次。
-- 使用者只下载 zip（约 10 MB），解压即用，不需要 git、不需要 Python。
+- 使用者只下载 zip（约 11 MB），解压即用，不需要 git、不需要 Python。
+- 发布后如果只是修文案、换图片，可以对**同一个 tag** 重传附件（脚本会复用已有 Release 并替换同名附件），不必升版本号。
 
 ## 配置
 
@@ -204,28 +225,31 @@ runtime/                临时帧、缩略图池、日志（整目录不入库�
 | `config/settings.local.json` | 本机实际路径（Python、UE、FFmpeg） | 否 |
 | `config/camera_presets.json` | 机位预设，改完重启工具生效 | 是 |
 
-用户个人的勾选/Mesh 对应关系存在 `%APPDATA%\ASBatchExporter\user_settings.json`，换机器不冲突。
+用户自己的输出目录、勾选状态、公告静音这类选择存在 `%LOCALAPPDATA%\ASBatchExporter\`，换机器不冲突。
 
 ## 红线（不可协商）
 
-1. 不修改公司工程任何文件，不产生任何未跟踪文件
-2. 不在公司工程执行 `git commit` / `git push`，不改其 Git 配置
+1. 不修改目标 UE 工程的任何文件，不产生任何未跟踪文件
+2. 不在目标工程执行 `git commit` / `git push`，不改其 Git 配置
 3. 不修改原始 AS / Mesh 资源
-4. 所有本机路径来自配置，代码中不硬编码
+4. 所有本机路径来自配置或运行时检测，代码中不硬编码
 
 ## 已知限制
 
 - UE 编辑器必须处于前台才能跑满帧率（后台 tick 会掉到 1/13），渲染时别把编辑器最小化。
-- `Changheng`、`Eva` 两个角色的 Mesh 材质槽为空，渲出来必然是灰模（资产侧问题，非工具问题）。
+- 个别角色的 Mesh 材质槽为空，渲出来必然是灰模（资产侧问题，非工具问题）。
 - UE 导出的 PNG 是 RGBA8 且 alpha 全 0，编码前必须拍平成 rgb24，否则贴图空白。
 - 4.24 / 4.25 未验证；UE5 的接口有变动，当前不支持。
 - 需要工程开启 **Python Editor Script Plugin** 与 **Editor Scripting Utilities**。
+- 「自动检测 UE」只认本机上正在运行的编辑器；远程机、编辑器没开、便携版安装方式识别不到时，仍需手动填路径。
+- 自动更新要求当前版本 ≥ V0.4.1（更早的版本只会打开下载页）。
 
 ## 排查
 
-- 读不到 AS：`python scripts/run_probe.py` 看环境探测输出。
+- 读不到 AS：`python scripts/run_probe.py` 看环境探测输出；界面上的红字会区分「编辑器没开 / 插件没开 / 路径层数不对」。
 - 出片全黑 / 时长不对：`python scripts/run_render_probe.py` 做最小渲染验证并抓屏。
 - 打包出来的 exe 一闪就退：多半是打包解释器缺 tkinter，用 `python scripts/build_exe.py` 重新打包（脚本会自动挑带 tkinter 的解释器并校验）。
+- 更新失败：看 `runtime/logs/update.log`（记录等待旧进程、覆盖了多少文件、失败原因），也能在弹窗里直接读到失败阶段。
 - 更多用例见 `docs/测试用例_20261210.md`。
 
 ## 维护约定
