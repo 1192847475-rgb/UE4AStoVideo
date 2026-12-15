@@ -630,7 +630,6 @@ class App:
         self._q_hint(head2,
                      "渲染出的 mp4 存到这里。\n"
                      "· 目录不存在会自动创建\n"
-                     "· 同名文件直接覆盖，重渲同一个动作前不用手动删\n"
                      "· 建议一个动作一个子文件夹，Reaper 对轨时好找", label=lbl_out)
         self.v_out = tk.StringVar(value="")
         self.entry_out = ttk.Entry(out, textvariable=self.v_out, font=("Consolas", 9))
@@ -640,6 +639,7 @@ class App:
         self.out_hint = tk.Label(out, text="", bg=CARD, fg="#d14343", font=("Microsoft YaHei UI", 8),
                                  anchor="w", justify="left")
         self.out_hint.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(5, 0))
+        self.out_hint.grid_remove()          # 只有真有问题时才出现，平时不占一行
 
         # ---- 状态 + 渲染
         actions = tk.Frame(pad, bg=BG)
@@ -647,8 +647,14 @@ class App:
         actions.columnconfigure(1, weight=1)
         self.dot = tk.Label(actions, text="●", bg=BG, fg="#c9ced6", font=("Microsoft YaHei UI", 10))
         self.dot.grid(row=0, column=0, sticky="w")
-        self.status = tk.Label(actions, text="就绪", bg=BG, fg=MUTED, font=FONT)
-        self.status.grid(row=0, column=1, sticky="w", padx=(4, 0))
+        status_box = tk.Frame(actions, bg=BG)
+        status_box.grid(row=0, column=1, sticky="w", padx=(4, 0))
+        self.status = tk.Label(status_box, text="就绪", bg=BG, fg=MUTED, font=FONT)
+        self.status.pack(side="left")
+        # 整批跑完后浮在「完成」右边：只开这一批实际写入的那个文件夹
+        self.btn_open_done = ttk.Button(status_box, text="打开文件夹", style="Chip.TButton",
+                                        command=self.open_batch_dir)
+        ToolTip(self.btn_open_done, "打开这一批 mp4 所在的文件夹")
         self.v_size = tk.StringVar(value="1280×720")
         ttk.Label(actions, text="分辨率", style="BgMuted.TLabel").grid(row=0, column=2, padx=(0, 6))
         self.cmb_size = ttk.Combobox(actions, textvariable=self.v_size, width=12, state="readonly",
@@ -864,8 +870,7 @@ class App:
              "点一个预设直接套用，或者自己改方位角 / 仰角 / 视野角 / 留白。\n"
              "参数旁的 ? 点开有三维动画演示，看不懂角度的时候很管用。"),
             (self.entry_out, "选输出目录",
-             "渲染出的 mp4 存到这里，建议放仓库外（桌面 / 视频目录）。\n"
-             "同名文件会直接覆盖，渲染前还会再弹一次确认。"),
+             "渲染出的 mp4 存到这里，建议放仓库外（桌面 / 视频目录）。"),
             (self.btn_render, "开始渲染",
              "点一下就开始批量出片：中途不弹窗、不抢前台，整批跑完才响一声提醒。\n"
              "渲到一半发现某个动画卡住，点左边的「中断渲染」：会先问你一次，\n"
@@ -1056,12 +1061,10 @@ class App:
             out_dir = ""
         if out_dir and not gui_server.inside_repo(out_dir):
             self.v_out.set(out_dir.replace("\\", "/"))
-            self.out_hint.configure(text="同名 mp4 会被覆盖（渲染前会再确认一次）", fg=MUTED)
+            self._set_out_hint("")
         else:
             self.v_out.set("")
-            self.out_hint.configure(
-                text="首次渲染前必须先选一个输出目录，且不能选工具目录内部（会污染 git 提交）",
-                fg="#d14343")
+            self._set_out_hint("首次渲染前必须先选一个输出目录，且不能选工具目录内部（会污染 git 提交）")
         # 分辨率/帧率保持界面默认（720p30 预览档），不再被配置文件覆盖，
         # 否则每次启动都会被拉回 1080p60，慢得让人以为卡死
 
@@ -1234,6 +1237,15 @@ class App:
         color = {"run": ACCENT, "ok": OK, "err": "#d14343"}.get(kind, "#c9ced6")
         self.status.configure(text=text, fg=MUTED if kind == "" else color)
         self.dot.configure(fg=color)
+
+    def _set_out_hint(self, text):
+        """输出目录下方的提醒：只有缺目录/不可用这类错才显示，没字就整行收起"""
+        if text:
+            self.out_hint.configure(text=text, fg="#d14343")
+            self.out_hint.grid()
+        else:
+            self.out_hint.configure(text="")
+            self.out_hint.grid_remove()
 
     def load_selection(self):
         """读取 Content Browser 选中项：只在用户点按钮时触发，启动不去碰编辑器"""
@@ -2007,12 +2019,23 @@ class App:
                 messagebox.showerror("输出目录不可用", err, parent=self.root)
             else:
                 self.v_out.set(path)
-                self.out_hint.configure(text="同名 mp4 会被覆盖（渲染前会再确认一次）", fg=MUTED)
+                self._set_out_hint("")
                 try:
                     gui_server.save_user_cfg({"output_dir": path})
                 except Exception:
                     pass
         self.root.lift()
+
+    def open_batch_dir(self):
+        """打开上一批渲染实际写入的文件夹（中途改过输出目录也不会开错）"""
+        target = getattr(self, "batch_out_dir", "") or ""
+        if not target or not os.path.isdir(target):
+            self.set_status("这一批的输出文件夹已不存在", "err")
+            return
+        try:
+            os.startfile(target)  # noqa: S606
+        except Exception as exc:
+            self.set_status("打不开目录：%s" % str(exc)[:60], "err")
 
     def open_out(self):
         target = self.v_out.get().strip()
@@ -2133,6 +2156,11 @@ class App:
         self.produced = set()
         self.alert_hold = 0.0
         self.last_alert_at = 0.0
+        self.batch_out_dir = out_dir
+        try:
+            self.btn_open_done.pack_forget()
+        except Exception:
+            pass
         self.ready_count = len(ready)
         self.interrupting = False
         self.interrupt_name = ""
@@ -2441,6 +2469,11 @@ class App:
             cut = ""
         left = [n for n in ready if n not in done and n != cut]
         self._mark_results(set(done), cut, set(left))
+        if done and getattr(self, "batch_out_dir", ""):
+            try:
+                self.btn_open_done.pack(side="left", padx=(10, 0))
+            except Exception:
+                pass
         tc = len(ready) or 1
         if self.interrupting and code == 130:
             # 用户自己点的中断（不管被中断的那个有没有报出名字，都要给一张清单）
