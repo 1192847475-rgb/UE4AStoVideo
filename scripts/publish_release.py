@@ -118,9 +118,52 @@ def ensure_tag(tag, version):
     print("push tag: %s" % (r.splitlines()[-1] if r else "完成"))
 
 
+def _version_meta():
+    """读 src/core/version.py 的版本说明与「重大更新」大字标题（与界面弹窗同一份数据）"""
+    core = os.path.join(ROOT, "src", "core")
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    try:
+        import version as ver
+        return getattr(ver, "RELEASE_NOTES", {}), getattr(ver, "RELEASE_BANNERS", {})
+    except Exception:
+        return {}, {}
+
+
 def release_body(version, notes_file):
     if notes_file and os.path.isfile(notes_file):
         return open(notes_file, encoding="utf-8").read()
+    notes_map, banners = _version_meta()
+    items = notes_map.get(version)
+    if items:
+        lines = []
+        banner = banners.get(version) or ""
+        if banner:
+            # 醒目大字报：Markdown 一级标题就是页面最大的粗体字
+            lines += ["# %s" % banner, ""]
+        lines += [
+            "**UE4AStoVideo %s**　UE4 Animation Sequence / Montage → MP4 批量导出（适配 UE 4.26 / 4.27）" % version,
+            "",
+        ]
+        # 按重要程度分组：新增 → 修复 → 优化 → 注意（同组内保持 version.py 里的先后顺序）
+        for kind in ("新增", "修复", "优化", "注意"):
+            group = [text for k, text in items if k == kind]
+            if not group:
+                continue
+            lines += ["## %s" % kind, ""]
+            lines += ["- %s" % text for text in group]
+            lines.append("")
+        lines += [
+            "---",
+            "",
+            "### 下载与安装",
+            "",
+            "1. 下载下方 `UE4AStoVideo_%s_%s.zip`" % (version, PLATFORM),
+            "2. 解压到任意目录（比如 `D:\\Tools\\`），不要放在 UE 工程目录里",
+            "3. 双击 `UE4AStoVideo.exe`，首次启动按提示填 `config/settings.local.json`（或点「自动检测 UE」）",
+            "",
+        ]
+        return "\n".join(lines)
     log = sh(["git", "log", "--pretty=- %s", "-8"])
     return """## UE4AStoVideo %s
 

@@ -110,7 +110,7 @@ import selfclean
 import gui_server
 import update_check
 import updater
-from version import APP_NAME, APP_VERSION, RELEASE_NOTES, UPDATE_REPO
+from version import APP_NAME, APP_VERSION, RELEASE_NOTES, RELEASE_BANNERS, UPDATE_REPO
 
 FONT = ("Microsoft YaHei UI", 9)
 MONO = ("Consolas", 9)
@@ -132,6 +132,25 @@ THUMB_W, THUMB_H = 480, 270
 
 def mesh_short_name(path):
     return (path or "未指定").split(".")[-1].split("/")[-1]
+
+
+def plain_notes(text, limit=600):
+    """把 Release 说明（Markdown）转成弹窗里好读的纯文本：去掉 # / ** / ` 这些记号。"""
+    lines = []
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line or line == "---":
+            continue
+        if line.startswith("#"):
+            line = line.lstrip("#").strip()
+        line = line.replace("**", "").replace("`", "")
+        if line.startswith("- "):
+            line = "· " + line[2:]
+        lines.append(line)
+    out = "\n".join(lines)
+    if limit and len(out) > limit:
+        out = out[:limit] + "…"
+    return out
 
 
 def clean_thumb_cache():
@@ -2806,9 +2825,7 @@ class App:
             return
 
         asset = self._pick_asset(rel)
-        notes = (rel.get("notes") or "").strip()
-        if len(notes) > 600:
-            notes = notes[:600] + "…"
+        notes = plain_notes(rel.get("notes"), 600)
         msg = "检查到新版本 %s（当前 %s）。\n\n" % (rel["version"], APP_VERSION)
         if asset:
             size_mb = float(asset.get("size") or 0) / 1048576.0
@@ -3018,8 +3035,9 @@ class App:
             return
 
         first_time = not (ui.get("notes_seen") or "")
+        banner = RELEASE_BANNERS.get(APP_VERSION)
         dlg = tk.Toplevel(self.root)
-        dlg.title("更新说明")
+        dlg.title(("重大更新 · %s" % APP_VERSION) if banner else "更新说明")
         dlg.configure(bg=BG)
         dlg.transient(self.root)
         dlg.resizable(False, False)
@@ -3042,6 +3060,14 @@ class App:
         body_box.pack(fill="both", expand=True, padx=int(18 * self.S))
         inner = tk.Frame(body_box, bg=CARD, padx=int(14 * self.S), pady=int(12 * self.S))
         inner.pack(fill="both", expand=True)
+        # 重大更新的大字报：通栏高亮条 + 黑体大字，先声夺人；普通版本不显示
+        if banner:
+            strip = tk.Frame(inner, bg="#fff1f0", highlightbackground="#f0b4b0",
+                             highlightcolor="#f0b4b0", highlightthickness=1)
+            strip.pack(fill="x", pady=(0, int(12 * self.S)))
+            tk.Label(strip, text=banner, bg="#fff1f0", fg="#cf222e",
+                     font=("Microsoft YaHei UI", 22, "bold")).pack(
+                         anchor="center", pady=int(8 * self.S))
         # 每条一行「标签 · 正文」，正文用 Label 的 wraplength 折行：
         # Text 的宽度按字符 0 计算，中文会折得很难看，Label 这里是精确像素
         wrap_px = int(w - int(112 * self.S))
