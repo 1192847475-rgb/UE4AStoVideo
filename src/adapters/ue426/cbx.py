@@ -88,7 +88,7 @@ def normalize_path(p):
 
 
 def resolve_skeleton(asset):
-    """AnimSequence -> Skeleton"""
+    """AnimSequence / AnimMontage -> Skeleton（4.26 两种资产都直接暴露该属性）"""
     sk = safe(lambda: asset.get_editor_property("skeleton"))
     if sk is None:
         return None, ""
@@ -231,7 +231,7 @@ def guess_mesh(as_name, candidates, as_path=""):
         return "", ""
 
     toks = [t.lower() for t in str(as_name or "").split("_")
-            if len(t) >= 2 and t.lower() != "as"]
+            if len(t) >= 2 and t.lower() not in ("as", "am")]
     vers = [t for t in toks if re.match(r"^v\d+$", t)]
     roles = [t for t in toks if not re.match(r"^v\d+$", t)]
 
@@ -239,7 +239,10 @@ def guess_mesh(as_name, candidates, as_path=""):
     # .../Hero/Ann_V03/Ann_V03_Base/Animation/AS_Ann_Wolf_Mvp
     if as_path and "/Hero/" in as_path.replace("\\", "/"):
         r = role_key(as_path)
-        if r and r not in roles:
+        # 路径可能是 .../Hero/Animation/Social/AM_xxx：中间那层是分类目录不是角色名，
+        # 把它当成角色会让所有 Mesh 都对不上，直接忽略这类通用目录名
+        if r and r not in roles and r not in ("animation", "animations", "anim",
+                                              "animset", "common", "social", "shared"):
             roles.insert(0, r)
 
     def base(path):
@@ -314,6 +317,9 @@ def describe(asset, index):
     length = safe(lambda: float(asset.get_editor_property("sequence_length")), None)
     if length is None:
         length = safe(lambda: float(asset.get_editor_property("play_length")), None)
+    if length is None:
+        # AnimMontage 的时长接口（C++ GetPlayLength），老属性名取不到时兜底
+        length = safe(lambda: float(asset.get_play_length()), None)
     if length is not None:
         item["duration_sec"] = round(length, 4)
         item["frames_at_60"] = max(1, int(round(length * FPS)))

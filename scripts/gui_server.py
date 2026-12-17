@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""AS 批量渲染 - 本地界面服务（纯标准库，不依赖任何第三方包）
+"""AS / AM 批量渲染 - 本地界面服务（纯标准库，不依赖任何第三方包）
 
 启动后自动打开浏览器。界面文件在 app/ui/index.html。
 所有实际工作仍然交给 run_pipeline.py 完成，这里只做参数拼装和日志转发。
@@ -367,12 +367,12 @@ def start_render(params):
         return False, "已经有渲染任务在跑，等它结束。"
     job = params.get("job") or os.path.join(JOBS, "latest.json")
     if not os.path.isfile(job):
-        return False, "没有任务清单，先点「读取选中 AS」。"
+        return False, "没有任务清单，先点「读取选中 AS / AM」。"
     payload = read_json(job) or {}
     ready = [t for t in payload.get("tasks", [])
              if t.get("status") == "ready" and t.get("mesh")]
     if not ready:
-        return False, "任务清单里没有可渲染的 AS。"
+        return False, "任务清单里没有可渲染的 AS / AM。"
 
     cfg = load_cfg()
     # 输出目录：界面传的 > 用户上次选的（仓库外）> 空。绝不再回退到仓库内的 runtime/output
@@ -423,7 +423,7 @@ def start_render(params):
     PROC = procutil.popen(cmd, cwd=ROOT, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, env=env)
     threading.Thread(target=pump, args=(PROC, out_dir), daemon=True).start()
-    return True, "已开始渲染 %d 个 AS" % len(ready)
+    return True, "已开始渲染 %d 个动画（AS / AM）" % len(ready)
 
 
 class Handler(BaseHTTPRequestHandler):

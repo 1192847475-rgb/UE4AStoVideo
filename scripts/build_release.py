@@ -70,7 +70,7 @@ FILES = (
 
 GUIDE_TEXT = """# UE4AStoVideo {version}
 
-UE4 Animation Sequence → MP4 批量导出　开发者：CYEK　适配引擎：UE 4.26 / 4.27
+UE4 Animation Sequence / Montage → MP4 批量导出　开发者：CYEK　适配引擎：UE 4.26 / 4.27
 
 这是**使用版**目录，只包含运行所需的文件。双击 `{exe}` 即可启动。
 
@@ -79,7 +79,7 @@ UE4 Animation Sequence → MP4 批量导出　开发者：CYEK　适配引擎：
 1. **先打开 UE 编辑器并加载工程**（引擎和工程路径从它的进程里读，不用手填）。
 2. 双击 `{exe}` 启动，点任务列表上方红字右边的「**自动检测 UE**」。
    检测到多个编辑器时会让你选一个；填好后红字变绿，关掉工具再打开就是满配置。
-3. 在 UE 里 Ctrl 多选 Animation Sequence → 点「读取选中 AS」。
+3. 在 UE 里 Ctrl 多选 Animation Sequence 或 Anim Montage → 点「读取选中 AS / AM」。
 
 > 如果检测不到（编辑器是以管理员权限启动、或进程信息被安全软件挡住），
 > 也可以手动填 `config/settings.local.json` 里的 4 个路径：
@@ -89,8 +89,8 @@ UE4 Animation Sequence → MP4 批量导出　开发者：CYEK　适配引擎：
 ## 日常使用
 
 1. 打开 UE 编辑器并加载工程（渲染期间**不要最小化**编辑器，后台会掉帧）。
-2. 在 Content Browser 里 Ctrl 多选 Animation Sequence。
-3. 启动本工具 → 「读取选中 AS」→ 需要换模型的点 Mesh 列「选择」→ 选机位预设。
+2. 在 Content Browser 里 Ctrl 多选 Animation Sequence（AS）或 Anim Montage（AM）。
+3. 启动本工具 → 「读取选中 AS / AM」→ 需要换模型的点 Mesh 列「选择」→ 选机位预设。
 4. 选输出目录 → 「开始渲染」。边渲边出片，中断按钮随时可停。
 
 ## 检查更新

@@ -359,7 +359,7 @@ class App:
         except Exception:
             self.S = 1.0
 
-        root.title("UE4AStoVideo · AS → MP4")
+        root.title("UE4AStoVideo · AS / AM → MP4")
         gw, gh = int(1180 * self.S), int(840 * self.S)
         gw = min(gw, int(root.winfo_screenwidth() * 0.92))
         gh = min(gh, int(root.winfo_screenheight() * 0.90))
@@ -451,13 +451,13 @@ class App:
         head.columnconfigure(1, weight=1)
         title_box = tk.Frame(head, bg=BG)
         title_box.grid(row=0, column=0, sticky="w")
-        tk.Label(title_box, text="AS → MP4 批量渲染", bg=BG, fg="#1f2328",
+        tk.Label(title_box, text="AS / AM → MP4 批量渲染", bg=BG, fg="#1f2328",
                  font=("Microsoft YaHei UI", 14, "bold")).pack(side="left")
         # 标题后的问号：整条流程的动画演示（读取 → 机位 → 目录 → 渲染）
         q_all = tk.Label(title_box, text="?", bg=BG, fg=ACCENT, cursor="hand2",
                          font=("Microsoft YaHei UI", 12, "bold"))
         q_all.pack(side="left", padx=(int(7 * self.S), 0))
-        ToolTip(q_all, "点一下看整个工具的流程演示\n（读取选中 AS → 选机位 → 选输出目录 → 开始渲染）\n演示会在真实的按钮上逐个框出来，Esc 可随时停止")
+        ToolTip(q_all, "点一下看整个工具的流程演示\n（读取选中 AS / AM → 选机位 → 选输出目录 → 开始渲染）\n演示会在真实的按钮上逐个框出来，Esc 可随时停止")
         q_all.bind("<Button-1>", lambda _e: self.start_tour())
         # 标题右侧的伊蕾娜：点一下检查更新（有新版才弹下载询问）
         upd_box = tk.Frame(head, bg=BG)
@@ -498,7 +498,7 @@ class App:
         self.lbl_upd_bytes = tk.Label(self.upd_prog, text="", bg=BG, fg=MUTED,
                                       font=("Microsoft YaHei UI", 8))
         self.lbl_upd_bytes.pack(anchor="w")
-        lbl_ver = tk.Label(head, text="Animation Sequence → MP4 · UE 4.26 / 4.27 · %s"
+        lbl_ver = tk.Label(head, text="Animation Sequence / Montage → MP4 · UE 4.26 / 4.27 · %s"
                                      % APP_VERSION, bg=BG, fg=MUTED, font=FONT)
         lbl_ver.grid(row=1, column=0, sticky="w")
         ToolTip(lbl_ver,
@@ -509,10 +509,11 @@ class App:
                 "两个插件必须启用：\n"
                 "· Python Editor Script Plugin（提供 Python 与 unreal 模块）\n"
                 "· Editor Scripting Utilities（提供 EditorLevelLibrary，4.26 早期版本缺它）")
-        self.btn_load = ttk.Button(head, text="读取选中 AS", command=self.load_selection)
+        self.btn_load = ttk.Button(head, text="读取选中 AS / AM", command=self.load_selection)
         self.btn_load.grid(row=0, column=2, rowspan=2, sticky="e")
         ToolTip(self.btn_load,
-                "让编辑器列出它当前选中的 Animation Sequence\n"
+                "让编辑器列出它当前选中的 Animation Sequence / Anim Montage\n"
+                "· 两种动画都能直接批量出片，时长与帧数按资产本身读取\n"
                 "· 只在本机通信（127.0.0.1 回环），不访问外网、不上传任何数据\n"
                 "· 首次运行 Windows 可能弹一次防火墙授权：允许或拒绝都能用，\n"
                 "  拒绝只是可能要多点一次\n"
@@ -523,7 +524,7 @@ class App:
         task_outer.grid(row=1, column=0, sticky="nsew")
         task.columnconfigure(0, weight=1)
         task.rowconfigure(1, weight=1)
-        self.task_hint = ttk.Label(task, text="先在 Content Browser 里 Ctrl 多选 AS，再点右上角读取",
+        self.task_hint = ttk.Label(task, text="先在 Content Browser 里 Ctrl 多选 AS / AM，再点右上角读取",
                                    style="Muted.TLabel")
         self.task_hint.grid(row=0, column=0, sticky="w", pady=(0, 6))
         # 提示里的路径清单可能很长：按卡片宽度折行，否则会把整行撑宽、
@@ -545,7 +546,7 @@ class App:
         self.tree = ttk.Treeview(tree_box, columns=cols, show="headings", selectmode="browse")
         for key, title, width, anchor, stretch in (
                 ("no", "#", 40, "center", False),
-                ("name", "AS 名称", 380, "w", True),
+                ("name", "AS / AM 名称", 380, "w", True),
                 ("dur", "时长", 80, "e", False),
                 ("frames", "帧数", 60, "e", False),
                 ("mesh", "Mesh（点一下换）", 200, "w", True),
@@ -605,7 +606,7 @@ class App:
         ttk.Label(toggles, text="机位模式", style="Muted.TLabel").pack(side="left", padx=(0, 8))
         self.v_mode = tk.StringVar(value="raw")
         mode_tip = ("三种模式的区别只在「角色要不要被拉回原点」和「相机动不动」：\n"
-                    "· 保留位移：相机固定，角色按根位移真实跑动 → 与双击 AS 的 Persona 预览一致（默认）\n"
+                    "· 保留位移：相机固定，角色按根位移真实跑动 → 与编辑器里预览动画的效果一致（默认）\n"
                     "· 原地表演：相机固定，角色每帧被拉回原点 → 看不到位移，只看得到肢体动作\n"
                     "· 跟随视角：相机每帧重新取景 → 角色大小位置恒定，只适合看循环动作")
         for val, text in (("raw", "保留位移"), ("inplace", "原地表演"), ("follow", "跟随视角")):
@@ -863,9 +864,9 @@ class App:
         self._tour_stop()
         self._tour_mascot_show()
         self._tour_steps = [
-            (self.btn_load, "读取选中 AS",
-             "在 Content Browser 里 Ctrl 多选 Animation Sequence，再点这里。\n"
-             "工具会自动配好每个 AS 的骨骼 Mesh，读不到 Mesh 的行会标黄提示。"),
+            (self.btn_load, "读取选中 AS / AM",
+             "在 Content Browser 里 Ctrl 多选 Animation Sequence 或 Anim Montage，再点这里。\n"
+             "工具会自动配好每个动画的骨骼 Mesh，读不到 Mesh 的行会标黄提示。"),
             (self.chip_box.master, "选机位",
              "点一个预设直接套用，或者自己改方位角 / 仰角 / 视野角 / 留白。\n"
              "参数旁的 ? 点开有三维动画演示，看不懂角度的时候很管用。"),
@@ -1262,7 +1263,7 @@ class App:
 
     def _selection_done(self, payload, err):
         self.btn_load.state(["!disabled"])
-        self.btn_load.configure(text="读取选中 AS")
+        self.btn_load.configure(text="读取选中 AS / AM")
         if err:
             first = err.splitlines()[0]
             is_cfg = first.startswith("还没有填配置")
@@ -1296,7 +1297,7 @@ class App:
     def _render_tasks(self):
         self.tree.delete(*self.tree.get_children())
         if not self.tasks:
-            tip = ("还没有读取 —— 点右上角「读取选中 AS」" if not getattr(self, "cfg_missing", None)
+            tip = ("还没有读取 —— 点右上角「读取选中 AS / AM」" if not getattr(self, "cfg_missing", None)
                    else "还没有读取 —— 先填 config/settings.local.json 里的路径")
             self.tree.insert("", "end", values=("", tip, "", "", "", ""))
             return
@@ -1386,7 +1387,7 @@ class App:
             self.set_status("%s 的骨架下没有 Mesh 可选" % name, "err")
             return
         if not t.get("as_path"):
-            self.set_status("%s 缺少 AS 路径，无法预览" % name, "err")
+            self.set_status("%s 缺少动画路径，无法预览" % name, "err")
             return
 
         mat_map = t.get("mesh_candidate_materials") or {}
@@ -1774,7 +1775,7 @@ class App:
                 "index": n + 1,
                 "as_name": "%02d" % (i + 1),      # 名字留着原序号，日志里好对
                 "as_path": ctx["task"]["as_path"],
-                "asset_class": "AnimSequence",
+                "asset_class": ctx["task"].get("asset_class") or "AnimSequence",
                 "skeleton": ctx["task"].get("skeleton") or "",
                 "mesh": ctx["cands"][i],
                 "mesh_source": "thumb",
@@ -2002,7 +2003,7 @@ class App:
         if "skeleton not resolved" in low:
             return "读不到骨架"
         if "not an animation asset" in low:
-            return "不是 AS/蒙太奇，已跳过"
+            return "不是 AS / AM，已跳过"
         if "no duration" in low or "zero length" in low:
             return "动画长度为 0"
         return note
@@ -2061,14 +2062,14 @@ class App:
     def start_render(self):
         ready = [t for t in self.tasks if t.get("status") == "ready" and t.get("mesh")]
         if not self.tasks:
-            self.set_status("先点右上角「读取选中 AS」", "err")
+            self.set_status("先点右上角「读取选中 AS / AM」", "err")
             return
         if not ready:
             self._play_alert(False)
             self.set_status("选中的动画都缺 Mesh，无法渲染", "err")
             return
         if not self.job:
-            self.set_status("先点右上角「读取选中 AS」", "err")
+            self.set_status("先点右上角「读取选中 AS / AM」", "err")
             return
 
         # ---- 输出目录：必须由用户自己指定，且不能在仓库里 ----
@@ -2138,7 +2139,7 @@ class App:
                     "任务清单没同步",
                     "这几条的 Mesh 没写进任务清单，导出会对不上：\n\n"
                     + "\n".join("  · " + n for n in diff[:8])
-                    + "\n\n请重新点一次「读取选中 AS」再来。",
+                    + "\n\n请重新点一次「读取选中 AS / AM」再来。",
                     parent=self.root)
                 self.set_status("任务清单与界面不一致", "err")
                 return
@@ -2955,7 +2956,7 @@ class App:
         mid.place(relx=0, rely=0.5, anchor="w")
         tk.Label(mid, text=("欢迎使用 · %s" if first_time else "更新说明 · %s") % APP_VERSION,
                  bg=BG, fg="#1f2328", font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w")
-        tk.Label(mid, text="开发者 CYEK　·　AS → MP4 批量导出",
+        tk.Label(mid, text="开发者 CYEK　·　AS / AM → MP4 批量导出",
                  bg=BG, fg=MUTED, font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(int(3 * self.S), 0))
 
         body_box = tk.Frame(dlg, bg=CARD)

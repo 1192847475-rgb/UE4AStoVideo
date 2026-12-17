@@ -197,7 +197,7 @@ class CameraDemo(tk.Toplevel):
         elif self.kind == "mode":
             i = max(0, min(len(MODE_NAMES) - 1, self.mode_idx))
             title = "机位模式 · %s" % MODE_NAMES[i]
-            sub = ("相机固定，角色按根位移真实跑动 → 与双击 AS 打开的 Persona 预览一致"
+            sub = ("相机固定，角色按根位移真实跑动 → 与编辑器里预览动画的效果一致"
                    if i == 0 else
                    ("相机固定，角色每帧被拉回原点踏步 → 看不到位移，只看得到肢体动作"
                     if i == 1 else

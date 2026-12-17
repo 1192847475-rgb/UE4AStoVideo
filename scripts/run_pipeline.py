@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""一键流程：Content Browser 选中 AS -> 确认 -> 渲染 PNG -> 编码 MP4
+"""一键流程：Content Browser 选中 AS / AM -> 确认 -> 渲染 PNG -> 编码 MP4
 
 用法（双击 渲染选中AS.bat 等价于不带参数运行）：
     python run_pipeline.py                  # 用当前 Content Browser 选中项
@@ -67,7 +67,7 @@ def collect_selection():
 
 def print_tasks(tasks):
     print("\n%-4s %-40s %8s %6s  %-10s %s" %
-          ("#", "AS 名称", "时长", "帧数", "状态", "Mesh"))
+          ("#", "AS / AM 名称", "时长", "帧数", "状态", "Mesh"))
     print("-" * 110)
     for t in tasks:
         mesh = os.path.basename((t.get("mesh") or "").split(".")[-1]) if t.get("mesh") else "-"
@@ -113,7 +113,7 @@ def report(name, info, err, want):
     got = info.get("duration") or 0.0
     note = ""
     if want and abs(got - want) > max(0.05, want * 0.03):
-        note = "   ⚠ 时长与 AS 不一致（期望 %.3fs）" % want
+        note = "   ⚠ 时长与任务清单不一致（期望 %.3fs）" % want
     print("  ✓ %-40s %s %dx%d %s %s 帧  %.3fs  %.2f MB%s"
           % (name, info.get("codec"), info.get("width") or 0, info.get("height") or 0,
              info.get("pix_fmt"), info.get("frames"),
@@ -257,7 +257,7 @@ def main():
 
     tasks = payload.get("tasks") or []
     if not tasks:
-        print("\n没有任务。请在 UE 的 Content Browser 里 Ctrl 多选 AS 动画后重试。")
+        print("\n没有任务。请在 UE 的 Content Browser 里 Ctrl 多选 AS / AM 动画后重试。")
         return 2
 
     ready = [t for t in tasks if t.get("status") == "ready" and t.get("mesh")]
