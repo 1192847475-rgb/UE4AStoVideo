@@ -49,5 +49,15 @@
     "key_yaw": -25.0,
     "fill_pitch": 35.0,
     "fill_yaw": 160.0
+  },
+
+  "audio": {
+    "_note": "通知层音效：把动画里的 Wwise 声音通知混进成片音轨。wwise_project_dir 填 Wwise 工程根目录（含 Events / Actor-Mixer Hierarchy / Originals）；没配或目录不存在时自动只出无声视频。originals 留空默认 <wwise_project_dir>/Originals；prefer 可选 play_event（默认，1P）或 play_event_3p；gain_db 整体增减音量（dB）。",
+    "enabled": true,
+    "wwise_project_dir": "",
+    "originals_dir": "",
+    "language": "SFX",
+    "prefer": "play_event",
+    "gain_db": 0
   }
 }

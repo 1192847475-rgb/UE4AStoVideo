@@ -21,6 +21,7 @@ command.json 字段：
 import json
 import math
 import os
+import re
 import time
 
 import unreal
@@ -135,6 +136,158 @@ def write_json(path, obj):
     return False
 
 
+# ---------- 通知层音效：提取 AS / AM 里的声音通知 ----------
+# 渲染时 set_position(t, True) 会触发引擎自己的动画通知（粒子/自定义通知由
+# 各自的 C++ Notify 类处理）；声音通知背后的 Wwise 事件无法在离屏渲染里
+# 直接发声，这里把"什么时候播哪个事件"落盘，出片时由外部进程解析 Wwise
+# 工程并混进 MP4 音轨。Voice 通知只有 ActionName（角色语音动作名），没有
+# 可定位的事件名，只记录不乱猜。
+_NOTIFY_LINE_RE = re.compile(r"^\s*Notifies\(\d+\)=\(.*\)\s*$")
+# 只认实例通知（Notify=Class'"Inst"'）；NotifyStateClass 是状态类，声音状态没有
+# 可播放的事件属性，且不是 Subobject 实例，不在这里处理
+_NOTIFY_REF_RE = re.compile(r"\bNotify=(\w+)'\"([^\"]+)\"'")
+_LINK_VALUE_RE = re.compile(r"LinkValue=([-+0-9.eE]+)")
+
+
+def _ue_prop(obj, *names):
+    for n in names:
+        try:
+            v = obj.get_editor_property(n)
+            if v is not None:
+                return v
+        except Exception:
+            pass
+    return None
+
+
+def _sound_notify_record(obj, t, inst_name=""):
+    """把一个通知对象转成音效记录；不是声音通知返回 None"""
+    try:
+        cls = obj.get_class().get_name()
+    except Exception:
+        return None
+    if "Sound" not in cls and "Voice" not in cls:
+        return None
+    rec = {"time": round(float(t), 4), "cls": cls}
+    ev = _ue_prop(obj, "PlayEvent", "play_event")
+    ev3 = _ue_prop(obj, "PlayEvent3P", "play_event3_p")
+    bank = _ue_prop(obj, "BankName", "bank_name")
+    action = _ue_prop(obj, "ActionName", "action_name")
+    is3d = _ue_prop(obj, "Is3D", "is_3d")
+    if ev:
+        rec["event"] = str(ev)
+    if ev3:
+        rec["event3p"] = str(ev3)
+    if bank:
+        rec["bank"] = str(bank)
+    if action:
+        rec["action"] = str(action)
+    if is3d is not None:
+        rec["is_3d"] = bool(is3d)
+    # 没有任何事件/动作名的"声音"通知（如 REDSoundAnimNotifyState 占位状态）
+    # 无法定位音频，直接不收录，免得流水线报一堆空事件
+    if not (ev or ev3 or action):
+        return None
+    if inst_name:
+        rec["name"] = inst_name
+    return rec
+
+
+def _collect_montage_sound_notifies(anim):
+    """AnimMontage 的通知存在自身 Notifies 数组，AnimationLibrary 只认
+    AnimSequence（对 Montage 会报 Cannot nativize）。导出 .t3d 拿到
+    每个通知的实例名和触发时间（顶层 LinkValue），再按子对象路径回读属性。
+    """
+    out = []
+    tmp = os.path.join(ROOT, "runtime", "temp",
+                       "notify_%d_%d.t3d" % (os.getpid(), int(time.time() * 1000) % 1000000))
+    try:
+        os.makedirs(os.path.dirname(tmp), exist_ok=True)
+        task = unreal.AssetExportTask()
+        for key, val in (("object", anim), ("filename", tmp), ("automated", True),
+                         ("prompt", False), ("replace_identical", True),
+                         ("use_file_archive", False), ("write_empty_files", False)):
+            try:
+                task.set_editor_property(key, val)
+            except Exception:
+                pass
+        try:
+            unreal.Exporter.run_asset_export_task(task)
+        except Exception as exc:
+            warn("montage t3d export failed: %s" % str(exc)[:120])
+        if not os.path.isfile(tmp):
+            warn("montage t3d 未生成，跳过 AM 音效提取")
+            return out
+        with open(tmp, "r", encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+        base = anim.get_path_name()
+        for line in text.splitlines():
+            if not _NOTIFY_LINE_RE.match(line):
+                continue
+            ref = _NOTIFY_REF_RE.search(line)
+            if not ref:
+                continue
+            cls_name, inst = ref.group(1), ref.group(2)
+            if "Sound" not in cls_name and "Voice" not in cls_name:
+                continue
+            vals = _LINK_VALUE_RE.findall(line)
+            if not vals:
+                continue
+            try:
+                t = float(vals[-1])  # 顶层 LinkValue 是该通知在 Montage 上的时间
+            except ValueError:
+                continue
+            obj = None
+            try:
+                obj = unreal.load_object(None, base + ":" + inst)
+            except Exception:
+                obj = None
+            if obj is None:
+                warn("声音通知对象加载失败: %s:%s" % (base, inst))
+                continue
+            rec = _sound_notify_record(obj, t, inst)
+            if rec:
+                out.append(rec)
+    finally:
+        try:
+            if os.path.isfile(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+    return out
+
+
+def collect_sound_notifies(anim):
+    """返回资产里所有可解析的声音通知（按触发时间升序）"""
+    out = []
+    if anim is None:
+        return out
+    try:
+        cls = anim.get_class().get_name()
+    except Exception:
+        return out
+    if cls == "AnimSequence":
+        try:
+            lib = unreal.AnimationLibrary
+            for ev in lib.get_animation_notify_events(anim):
+                nt = _ue_prop(ev, "notify", "Notify")
+                if nt is None:
+                    continue
+                try:
+                    t = float(lib.get_anim_notify_event_trigger_time(ev))
+                except Exception:
+                    continue
+                rec = _sound_notify_record(nt, t)
+                if rec:
+                    out.append(rec)
+        except Exception as exc:
+            warn("AS 声音通知提取失败: %s" % str(exc)[:140])
+    elif cls == "AnimMontage":
+        out = _collect_montage_sound_notifies(anim)
+    out.sort(key=lambda r: r["time"])
+    return out
+
+
 class Renderer(object):
     def __init__(self, cmd):
         self.cmd = cmd
@@ -156,6 +309,7 @@ class Renderer(object):
         self.cap = None
         self.rt = None
         self.duration = 0.0
+        self.sound_notifies = []
         self.lock_target = None
         self.scan_i = 0
         self.scan_n = 16
@@ -167,6 +321,11 @@ class Renderer(object):
         self._last_tick = 0.0
         self._ticks_this_frame = 0
         self._tick_warned = False
+        # 粒子时间校准：每帧实际墙钟耗时（EMA）与告警去重
+        self._fx_wall_prev = 0.0
+        self._fx_wall_ema = None
+        self._fx_ctd = None
+        self._fx_ctd_warned = False
 
     # ---------- 状态输出 ----------
     def status(self, **kw):
@@ -284,6 +443,11 @@ class Renderer(object):
             warn("set_animation_mode 失败")
 
         comp.set_animation(anim)
+        # 项目引擎版：默认关闭的动画通知开关
+        try:
+            comp.set_enable_anim_notify(True)
+        except Exception as exc:
+            warn("set_enable_anim_notify failed: %s" % str(exc)[:100])
         self._enable_editor_anim(comp)
         # play_rate=0：时间不自己往前走，由 set_position 每帧指定。
         # 实测顺序必须是 mode -> set_animation -> rate0 -> set_position；
@@ -348,6 +512,13 @@ class Renderer(object):
         self.mesh = mesh
         self.anim = anim
         self.duration = float(task.get("duration_sec") or 0.0)
+        # 通知层音效：只收集，不发声；setup_camera 算完帧数后落盘给流水线混音
+        self.sound_notifies = collect_sound_notifies(anim)
+        if self.sound_notifies:
+            log("sound notifies=%d: %s" % (
+                len(self.sound_notifies),
+                ", ".join("%.3fs %s" % (r["time"], r.get("event") or r.get("action") or "?")
+                          for r in self.sound_notifies[:12])))
 
     def _enable_editor_anim(self, comp):
         """编辑器世界里让 SkeletalMeshComponent 真的逐帧求值动画。
@@ -384,6 +555,7 @@ class Renderer(object):
             return
         for step in (lambda: comp.set_animation_mode(unreal.AnimationMode.ANIMATION_SINGLE_NODE),
                      lambda: comp.set_animation(self.anim),
+                     lambda: comp.set_enable_anim_notify(True),
                      lambda: comp.set_update_animation_in_editor(True),
                      lambda: comp.set_play_rate(0.0),
                      lambda: comp.set_position(0.0, False)):
@@ -688,7 +860,27 @@ class Renderer(object):
         self.out_dir = os.path.join(self.cmd["out_dir"], task["as_name"])
         if not os.path.isdir(self.out_dir):
             os.makedirs(self.out_dir)
+        self._write_sfx_plan(task)
         self.status()
+
+    def _write_sfx_plan(self, task):
+        """把本任务的音效通知清单写给流水线（出片时解析 Wwise 事件混音轨）。
+        时间戳是动画时间；start_sec / video_sec 让外部据此裁剪到本次成片区间。"""
+        fps = num(self.cmd, "fps", 60.0)
+        payload = {
+            "version": 1,
+            "as_name": task.get("as_name") or "",
+            "start_sec": num(self.cmd, "start_sec", 0.0),
+            "fps": fps,
+            "frames": self.frame_count,
+            "duration_sec": round(self.duration, 4),
+            "video_sec": round(self.frame_count / fps, 4) if fps > 0 else 0.0,
+            "sounds": self.sound_notifies,
+        }
+        try:
+            write_json(os.path.join(self.out_dir, "notify_sfx.json"), payload)
+        except Exception as exc:
+            warn("notify_sfx.json write failed: %s" % str(exc)[:100])
 
     def _spawn_backdrop(self, cam_loc, cam_rot, origin, dist, fov, aspect):
         """在模型背后放一块自发光背板，模拟 Persona 预览的灰色底。
@@ -895,6 +1087,10 @@ class Renderer(object):
         self.cap_actor = None
         self.cap = None
         self.rt = None
+        try:
+            self._purge_world_particles("cleanup")
+        except Exception:
+            pass
 
     def purge_stale(self):
         """清掉上一轮留在关卡里的舞台对象。
@@ -937,6 +1133,10 @@ class Renderer(object):
                 log("purge 残留: %s" % (label or "?"))
         if removed:
             warn("已清理 %d 个上次残留的舞台对象" % removed)
+        try:
+            self._purge_world_particles("purge")
+        except Exception:
+            pass
         return removed
 
     # ---------- 逐帧 ----------
@@ -944,6 +1144,92 @@ class Renderer(object):
         fps = num(self.cmd, "fps", 60.0)
         t = self.frame_i / fps + num(self.cmd, "start_sec", 0.0)
         return min(t, max(0.0, self.duration - 1e-4))
+
+    def _iter_particle_comps(self):
+        """通知触发的粒子组件：附着在角色身上的（子组件）+ 不附着时挂在
+        WorldSettings 下的发射器组件（PlayParticleEffect attached=False 走这里）"""
+        comps = []
+        try:
+            if self.mesh_comp is not None:
+                for c in self.mesh_comp.get_children_components(True):
+                    if isinstance(c, unreal.ParticleSystemComponent):
+                        comps.append(c)
+        except Exception:
+            pass
+        try:
+            world = self.world or unreal.EditorLevelLibrary.get_editor_world()
+            for ws in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.WorldSettings):
+                for c in ws.get_components_by_class(unreal.ParticleSystemComponent):
+                    comps.append(c)
+        except Exception:
+            pass
+        return comps
+
+    def _sync_particle_time(self):
+        """粒子按编辑器墙钟 dt 推进，而动画时间是每帧人工步进的 1/fps。
+        不校准的话，出片时粒子会按真实时间跑完（60fps 下几帧就消失），
+        与预览不一致。按实测每帧墙钟耗时给粒子组件设 custom_time_dilation，
+        让粒子年龄与成片时间轴对齐。
+
+        注意：在本工程引擎里改这个属性会让 PSC 反激活（PostEditChange），
+        必须紧接着 activate(True) 重新激活；改过的组件不要再改第二次，
+        否则每帧都会重启粒子。"""
+        fps = num(self.cmd, "fps", 60.0)
+        if fps <= 0:
+            return
+        now = time.time()
+        prev = self._fx_wall_prev
+        self._fx_wall_prev = now
+        target = 1.0 / fps
+        if prev > 0:
+            dt = now - prev
+            if 0.0005 < dt < 10.0:
+                self._fx_wall_ema = (dt if self._fx_wall_ema is None
+                                     else self._fx_wall_ema * 0.6 + dt * 0.4)
+        est = self._fx_wall_ema if self._fx_wall_ema else max(target, 0.1)
+        cand = max(0.02, min(target / est, 2.0))
+        comps = self._iter_particle_comps()
+        if not comps:
+            return
+        # 第一次真的看到粒子组件时把倍率定死（之后墙钟抖动也不改，
+        # 改属性会重启粒子）；此前每帧用最新 EMA 更新候选值
+        ctd = self._fx_ctd if self._fx_ctd is not None else cand
+        if abs(ctd - 1.0) < 0.02:
+            return  # 帧耗时本来就接近 1/fps，无需补偿
+        for c in comps:
+            try:
+                cur = float(c.get_editor_property("custom_time_dilation"))
+            except Exception:
+                continue
+            if abs(cur - ctd) < 0.005:
+                continue  # 已校准过，绝不能再改（会重启效果）
+            if self._fx_ctd is None:
+                self._fx_ctd = ctd
+            try:
+                c.set_editor_property("custom_time_dilation", ctd)
+                c.activate(True)  # 属性编辑后 PSC 会被反激活，重新激活才出粒子
+            except Exception as exc:
+                if not self._fx_ctd_warned:
+                    self._fx_ctd_warned = True
+                    warn("particle time sync failed: %s" % str(exc)[:120])
+
+    def _purge_world_particles(self, reason=""):
+        """清掉挂在 WorldSettings 上的遗留粒子组件（非附着发射器 / 上次异常退出残留）"""
+        removed = 0
+        try:
+            world = self.world or unreal.EditorLevelLibrary.get_editor_world()
+            for ws in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.WorldSettings):
+                for c in list(ws.get_components_by_class(unreal.ParticleSystemComponent)):
+                    try:
+                        c.destroy_component(ws)
+                        removed += 1
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        if removed:
+            log("purged %d world particle comp(s) %s" % (removed, reason))
+        return removed
 
     def capture_current(self):
         # 先按当前姿势重新取景，再抓图
@@ -1082,7 +1368,7 @@ class Renderer(object):
                 self.status()
                 return
             t = self.sample_time()
-            self.mesh_comp.set_position(t, False)
+            self.mesh_comp.set_position(t, True)
             pos = None
             try:
                 pos = self.mesh_comp.get_position()
@@ -1093,7 +1379,7 @@ class Renderer(object):
                 try:
                     inst = self.mesh_comp.get_anim_instance()
                     if inst is not None:
-                        inst.set_position(t, False)
+                        inst.set_position(t, True)
                         pos = self.mesh_comp.get_position()
                 except Exception:
                     pass
@@ -1102,6 +1388,8 @@ class Renderer(object):
             # 只在前两帧校验：时间轴写不进去说明根本没在求值，早失败胜过错出整段静图
             if self.frame_i == 1 and pos is not None and abs(pos - t) > 0.01:
                 raise RuntimeError("set_position 未生效 (want %.4f got %.4f)" % (t, pos))
+            # 通知层粒子此刻刚被触发：立即把粒子时间倍率校准到动画时间步长
+            self._sync_particle_time()
             self.phase = "post_set"
             # 2 拍：给 TickPose 足够时间把新时间点求值成骨骼姿势
             self.wait = 2

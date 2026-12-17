@@ -1,13 +1,13 @@
-# UE4AStoVideo · V0.4.1
+# UE4AStoVideo · V0.5.0
 
-把 UE 的 **Animation Sequence（AS）** 与 **Anim Montage（AM）** 批量导出成 MP4，用于 Reaper 里做音效设计与时间轴对齐。
+把 UE 的 **Animation Sequence（AS）** 与 **Anim Montage（AM）** 批量导出成 MP4（带通知层粒子特效，可选混入通知层音效），用于 Reaper 里做音效设计与时间轴对齐。
 单文件绿色版：双击 `UE4AStoVideo.exe` 即用，原生窗口，不弹浏览器。
 
 ## 下载使用（不需要懂代码）
 
 **[➜ 下载最新版](https://github.com/1192847475-rgb/UE4AStoVideo/releases/latest)**
 
-下载 `UE4AStoVideo_V0.4.1_win64.zip`，解压到任意目录，双击 `UE4AStoVideo.exe`。
+下载 `UE4AStoVideo_V0.5.0_win64.zip`，解压到任意目录，双击 `UE4AStoVideo.exe`。
 首次启动点右上角 **「自动检测 UE」**——它会读取正在运行的编辑器进程，把引擎、工程、ffmpeg 路径一次填好；
 读不到再按提示手动补（见「首次使用」）。**装了旧版的不用重新下载**，点标题旁的伊蕾娜即可应用内更新。
 
@@ -17,9 +17,9 @@
 | | |
 |---|---|
 | **开发者** | CYEK |
-| **当前版本** | V0.4.1 |
+| **当前版本** | V0.5.0 |
 | **适配引擎** | UE 4.26 / 4.27（4.26.2 实测；5.x 不支持） |
-| **输出规格** | 1280×720 或 1920×1080 / 30 或 60 FPS / H.264 / yuv420p / CRF 18 / 无音轨 |
+| **输出规格** | 1280×720 或 1920×1080 / 30 或 60 FPS / H.264 / yuv420p / CRF 18 / 可选 AAC 48k 立体声音轨（通知层音效） |
 | **渲染路线** | SceneCapture2D 逐帧确定性渲染 + FFmpeg 编码（不依赖 MRV/MRQ，不创建关卡资产） |
 
 ## 版本日历
@@ -34,6 +34,7 @@
 | **V0.3.2** | **2026-12-10** | **双击 `打包发布.bat` 一键打包 + 发布；打包后自动清理中间产物** |
 | **V0.4.0** | **2026-12-10** | **更名 UE4AStoVideo、自定义应用图标、标题旁一键检查更新（伊蕾娜动画）、演示里加翻书 GIF、发布到 GitHub Releases（源码库与使用版正式分离）** |
 | **V0.4.1** | **2026-12-11** | **应用内自动更新（下载进度 + 自动重启 + 清理旧版）、自动检测 UE、更新公告加封面图、界面底部项目主页链接、修复「读取选中 AS」误报编辑器未打开** |
+| **V0.5.0** | **2026-12-17** | **通知层渲染（重大更新）：AS / AM 预览里通知触发的粒子特效与音效随成片一起输出；粒子按动画时间轴校准；Wwise 声音通知解析并混入 AAC 音轨** |
 
 ## 主要功能
 
@@ -45,7 +46,15 @@
 - 进度条与状态行显示 `第 2/6 个 · 导出帧 · 48/120 帧 · 已出片 1 个 · 总进度 37%`。
 - 默认可中断、可重跑；输出目录按每条 AS 单独建子目录。
 
-### 2. 机位与构图
+### 2. 通知层：粒子特效与音效（V0.5.0）
+
+- **粒子特效**：AS / AM 播放时触发的粒子通知会随帧一起被拍到——`AnimNotify_PlayParticleEffect`、`REDAnimNotify_PlayParticle`、`AnimNotifyState_TimedParticleEffect` / `REDAnimNotify_TimedParticle_BodyType_C` 等状态粒子都随动画时间轴出现和消失，效果与编辑器预览一致。
+- **粒子时间校准**：引擎粒子按墙钟时间推进，而渲染是逐帧步进动画时间；渲染器按实测每帧墙钟耗时给粒子组件设 `custom_time_dilation`，60fps 出片时粒子不再一闪而过，时长与预览一致。
+- **音效**：渲染器把动画里的 `REDSoundAnimNotify`（`PlayEvent` / `PlayEvent3P` 等 Wwise 事件名）连同触发时间写进帧目录的 `notify_sfx.json`；出片时解析本机 Wwise 工程的 `Events` 与 `Actor-Mixer Hierarchy` XML，把事件引用到的 `Originals` 原始 WAV 按触发时间叠成与视频等长的音轨，再用 AAC 封进 MP4（`ad-delay` 对齐到毫秒级）。
+- 音效走 `config/settings.local.json` 的 `audio` 段配置（见下方「配置」）。没配 `wwise_project_dir` 或目录不存在时自动只出无声视频，**不会让出片失败**；缺失/忽略的事件会在日志里汇总（Voice 动作通知、Stop 类事件、找不到的事件名）。
+- 每次出片结束都会清场：通知触发的附着粒子随角色 Actor 销毁，非附着发射器（挂在 WorldSettings 下的 PSC）在每轮开始与结束时一并清掉。
+
+### 3. 机位与构图
 
 - 8 档机位预设（对齐预览 / 原地表演 / 3/4 侧前 / 纯侧面 / 俯视 / 特写 / 广角 …），一键套用。
 - 手动可调：方位角 `az`、仰角 `el`、视野角 `fov`、留白 `margin`、根位移 `raw`、跟随 `follow`、自动拟合开关。
@@ -54,7 +63,7 @@
 - **机位模式演示改为手动翻页**：底部「← 上一个」「下一个 →」按顺序切三档（保留位移 / 原地表演 / 跟随视角），逆着来就禁用，不会自己轮播。
 - 主教程（「?」引导）同样是**手动下一步**，跳过与下一步并列。
 
-### 3. Mesh 选择 + 缩略图预渲染
+### 4. Mesh 选择 + 缩略图预渲染
 
 - 每条 AS 可单独指定要渲染的 Mesh（`SK_xxx`），点「选择 Mesh」打开左右分栏面板：左边是候选列表，右边是缩略图，一一对应。
 - 「预渲染缩略图」把每个候选 Mesh 渲成 480×270 的图，**缓存在进程内**：
@@ -63,7 +72,7 @@
   - **关闭工具进程才释放**（`runtime/thumb_cache/` 会被清空，不占磁盘）。
 - 缩略图与行严格同序（写盘、读图都用候选序号），不会出现「图是这条、名是那条」。
 
-### 4. 渲染过程控制
+### 5. 渲染过程控制
 
 - **出片不抢前台**：渲出一个 mp4 只在状态行记 `✓ 已出片 2/6 · xxx.mp4`。
 - **提示音只在整批结束时响一次**，不会连着响。
@@ -73,7 +82,7 @@
   - 收尾弹出「渲染已中断」清单：`✓ 已完成 N 个 / ✗ 已中断 1 个 / — 未开始 N 个`；
   - 日志里 `✗ 中断: AS_xxx（第 3/6 个）` 标红加粗，可用「导出问题日志」留档排查卡住的动画。
 
-### 5. 更新与首次使用
+### 6. 更新与首次使用
 
 - **应用内自动更新**：点标题右侧的伊蕾娜检查更新，有新版直接问「现在下载并更新？」。
   - 确认后界面内下载，伊蕾娜引导文字右侧实时显示**上行百分比、下行 `已下载 / 总大小`**（只在下载时出现，其余时候整块收起）；
@@ -208,7 +217,7 @@ runtime/                 临时帧、缩略图池、日志、下载缓存（整�
 |---|---|
 | `python scripts/build_exe.py` | 打包 exe |
 | `python scripts/build_release.py` | 生成使用版目录 |
-| `python scripts/publish_release.py` | 只生成 `dist_release\UE4AStoVideo_V0.4.1_win64.zip` |
+| `python scripts/publish_release.py` | 只生成 `dist_release\UE4AStoVideo_V0.5.0_win64.zip` |
 | `python scripts/publish_release.py --upload` | 打 tag、建 Release、上传附件（同名附件会先删再传） |
 
 - 版本号只有一处真源：`src/core/version.py` 的 `APP_VERSION`，界面、exe、zip 名、tag、公告全部读它。
@@ -228,6 +237,28 @@ runtime/                 临时帧、缩略图池、日志、下载缓存（整�
 
 用户自己的输出目录、勾选状态、公告静音这类选择存在 `%LOCALAPPDATA%\ASBatchExporter\`，换机器不冲突。
 
+### 通知层音效（`audio` 段）
+
+在 `config/settings.local.json`（模板见 `settings.local.example.json`）里配置，其余仍走默认：
+
+```json
+"audio": {
+  "enabled": true,
+  "wwise_project_dir": "C:/WwiseProj/Wwise_LetsGo",
+  "originals_dir": "",
+  "language": "SFX",
+  "prefer": "play_event",
+  "gain_db": 0
+}
+```
+
+- `wwise_project_dir`：Wwise 工程根目录（含 `Events` / `Actor-Mixer Hierarchy` / `Originals`）；留空或目录不存在时自动只出无声视频。
+- `originals_dir`：可选，默认 `<wwise_project_dir>/Originals`。
+- `language`：默认 `SFX`；找不到时回退 `Chinese(PRC)`。
+- `prefer`：`play_event`（默认，1P 事件）或 `play_event_3p`（3P 事件）。
+- `gain_db`：整体增益（dB），各音频自身在 Wwise 里配置的 `VolumeOffset` 也会一并应用。
+- `enabled`：设 `false` 直接关掉音效混入。
+
 ## 红线（不可协商）
 
 1. 不修改目标 UE 工程的任何文件，不产生任何未跟踪文件
@@ -244,6 +275,8 @@ runtime/                 临时帧、缩略图池、日志、下载缓存（整�
 - 需要工程开启 **Python Editor Script Plugin** 与 **Editor Scripting Utilities**。
 - 「自动检测 UE」只认本机上正在运行的编辑器；远程机、编辑器没开、便携版安装方式识别不到时，仍需手动填路径。
 - 自动更新要求当前版本 ≥ V0.4.1（更早的版本只会打开下载页）。
+- 通知层音效依赖本机 Wwise 工程与 `Originals` 里的原始 WAV；没配或路径不对会自动退回无声视频（日志会说明原因）。`REDSoundAnimNotify_Voice` 只有语音动作名（如 `Climb` / `Land`）没有 Wwise 事件名，暂不发声；Stop 类事件忽略。
+- 通知层粒子由引擎通知触发，依赖资产本身配置的粒子资源；引擎的原始 notify 状态（`REDSoundAnimNotifyState` 这类空状态）没有可播放数据，不处理。
 
 ## 排查
 

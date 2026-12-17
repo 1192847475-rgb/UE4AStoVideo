@@ -10,8 +10,13 @@ import procutil
 import subprocess
 
 
-def encode(frames_dir, out_mp4, ffmpeg, fps=60.0, crf=18, pattern="frame_%06d.png"):
-    """返回 (ok, 错误信息, 实际命令)"""
+def encode(frames_dir, out_mp4, ffmpeg, fps=60.0, crf=18, pattern="frame_%06d.png",
+           audio=None, audio_bitrate="192k"):
+    """返回 (ok, 错误信息, 实际命令)
+
+    audio: 可选的 WAV 音轨路径（通知层音效混音）。文件不存在时退回无声视频，
+    不让整段成片因为音轨缺失而失败。
+    """
     out_dir = os.path.dirname(out_mp4)
     if out_dir and not os.path.isdir(out_dir):
         os.makedirs(out_dir)
@@ -19,9 +24,18 @@ def encode(frames_dir, out_mp4, ffmpeg, fps=60.0, crf=18, pattern="frame_%06d.pn
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
         "-framerate", "%g" % fps,
         "-i", os.path.join(frames_dir, pattern).replace("\\", "/"),
+    ]
+    use_audio = bool(audio) and os.path.isfile(audio) and os.path.getsize(audio) > 64
+    if use_audio:
+        cmd += ["-i", audio.replace("\\", "/")]
+    cmd += [
         "-c:v", "libx264",
         "-pix_fmt", "yuv420p",
         "-crf", str(crf),
+    ]
+    if use_audio:
+        cmd += ["-c:a", "aac", "-b:a", str(audio_bitrate), "-ar", "48000", "-ac", "2"]
+    cmd += [
         "-movflags", "+faststart",
         out_mp4.replace("\\", "/"),
     ]
@@ -33,15 +47,17 @@ def encode(frames_dir, out_mp4, ffmpeg, fps=60.0, crf=18, pattern="frame_%06d.pn
 
 def probe(mp4, ffprobe):
     cmd = [
-        ffprobe, "-v", "error", "-select_streams", "v:0",
-        "-show_entries", "stream=codec_name,width,height,pix_fmt,r_frame_rate,nb_frames",
+        ffprobe, "-v", "error",
+        "-show_entries", "stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,nb_frames,channels",
         "-show_entries", "format=duration,size",
         "-of", "json", mp4.replace("\\", "/"),
     ]
     r = procutil.run(cmd, capture_output=True)
     try:
         d = json.loads((r.stdout or b"{}").decode("utf-8", "replace"))
-        st = (d.get("streams") or [{}])[0]
+        streams = d.get("streams") or []
+        st = next((s for s in streams if s.get("codec_type") == "video"), {}) or {}
+        au = next((s for s in streams if s.get("codec_type") == "audio"), None)
         fm = d.get("format") or {}
         return {
             "codec": st.get("codec_name"),
@@ -52,6 +68,9 @@ def probe(mp4, ffprobe):
             "frames": st.get("nb_frames"),
             "duration": float(fm.get("duration") or 0.0),
             "size": int(fm.get("size") or 0),
+            "has_audio": bool(au),
+            "audio_codec": (au or {}).get("codec_name"),
+            "audio_channels": (au or {}).get("channels"),
         }
     except Exception:
         return {}

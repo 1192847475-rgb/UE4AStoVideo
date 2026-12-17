@@ -31,6 +31,7 @@ CANCELLED_CODE = 130
 sys.path.insert(0, os.path.join(ROOT, "src", "core"))
 import procutil  # noqa: E402
 import mp4_encoder  # noqa: E402
+import notify_audio  # noqa: E402
 from launcher import script_cmd  # noqa: E402
 
 
@@ -99,9 +100,22 @@ def encode_task(t, frames_root, out_dir, cfg_raw, fps=None):
     target = os.path.join(out_dir, name + ".mp4")
     if os.path.isfile(target):
         print("  覆盖: %s" % target)
-    ok, err, _ = mp4_encoder.encode(frames, target, ff, fps=fps, crf=crf)
+    # 通知层音效：按帧目录里的 notify_sfx.json 从 Wwise 工程找音频、混成音轨
+    mix_wav, ainfo = None, {}
+    try:
+        mix_wav, ainfo = notify_audio.build_audio_mix(frames, cfg_raw, ff)
+    except Exception as exc:
+        print("  ! 通知音效处理异常（按无声视频继续）: %s" % str(exc)[:160])
+    if ainfo.get("events"):
+        print("  ♪ 音效: %s" % notify_audio.describe(ainfo))
+    ok, err, _ = mp4_encoder.encode(frames, target, ff, fps=fps, crf=crf, audio=mix_wav)
     if not ok:
         return name, None, err or "编码失败"
+    if mix_wav and os.path.isfile(mix_wav):
+        try:
+            os.remove(mix_wav)  # 已封进 mp4，中间文件不留在帧目录里
+        except Exception:
+            pass
     return name, mp4_encoder.probe(target, fp), ""
 
 
@@ -114,10 +128,12 @@ def report(name, info, err, want):
     note = ""
     if want and abs(got - want) > max(0.05, want * 0.03):
         note = "   ⚠ 时长与任务清单不一致（期望 %.3fs）" % want
-    print("  ✓ %-40s %s %dx%d %s %s 帧  %.3fs  %.2f MB%s"
+    print("  ✓ %-40s %s %dx%d %s %s 帧  %.3fs  %.2f MB%s%s"
           % (name, info.get("codec"), info.get("width") or 0, info.get("height") or 0,
              info.get("pix_fmt"), info.get("frames"),
-             got, (info.get("size") or 0) / 1024.0 / 1024.0, note))
+             got, (info.get("size") or 0) / 1024.0 / 1024.0,
+             ("  ♪%s" % info.get("audio_codec")) if info.get("has_audio") else "",
+             note))
     return 0
 
 

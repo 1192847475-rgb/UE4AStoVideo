@@ -59,6 +59,7 @@ FILES = (
     "src/core/selfclean.py",          # 覆盖安装后清理旧版本残留
     "src/core/updater.py",            # 应用内下载 + 替换 + 重启
     "src/core/mp4_encoder.py",        # ffmpeg 编码
+    "src/core/notify_audio.py",       # 通知层音效：Wwise 解析 + 混音轨
     "src/core/procutil.py",           # 隐藏子进程黑窗
     "src/adapters/ue426/render_jobs.py",  # 编辑器内逐帧渲染
     "src/adapters/ue426/cbx.py",      # 编辑器内读取选中 AS
@@ -93,6 +94,16 @@ UE4 Animation Sequence / Montage → MP4 批量导出　开发者：CYEK　适�
 3. 启动本工具 → 「读取选中 AS / AM」→ 需要换模型的点 Mesh 列「选择」→ 选机位预设。
 4. 选输出目录 → 「开始渲染」。边渲边出片，中断按钮随时可停。
 
+### 通知层特效与音效
+
+- 动画里通知触发的**粒子特效**会随渲染一起拍进视频（与编辑器预览一致）。
+- 声音通知（Wwise 事件）会在出片时按触发时间混进 MP4 音轨。需在
+  `config/settings.local.json` 的 `audio` 段填 `wwise_project_dir`
+  （指向 Wwise 工程根目录，含 Events / Actor-Mixer Hierarchy / Originals）；
+  **不填或目录不存在时自动只出无声视频**，不影响出片。
+- `audio.enabled` 可整体开关音效，`audio.gain_db` 调整体音量，`audio.prefer`
+  可选 `play_event`（1P，默认）或 `play_event_3p`。
+
 ## 检查更新
 
 标题右边的伊蕾娜**点一下就是检查更新**：
@@ -124,6 +135,8 @@ runtime/         临时帧与日志，自动生成，可以随时删
   以「自动检测 UE」填进去的值为准。
 - **画面全黑**：多为 ffmpeg 路径错或编辑器被最小化。
 - **渲出来是灰模**：该角色 Mesh 的材质槽本身是空的（资产问题）。
+- **成片没有声音**：检查 `config/settings.local.json` 的 `audio.wwise_project_dir`
+  是否指向 Wwise 工程目录，且动画本身带声音通知（REDSoundAnimNotify 等）。
 - **想换机位预设**：改 `config/camera_presets.json`，重启工具生效。
 
 版本 {version} · 生成时间 {date}

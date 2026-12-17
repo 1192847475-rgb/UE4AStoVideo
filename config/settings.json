@@ -35,6 +35,16 @@
     "name_conflict_suffix": "_v{index}"
   },
 
+  "audio": {
+    "_note": "通知层音效（AS/AM 里的 Wwise 声音通知混入成片音轨）。wwise_project_dir 属于本机路径，请填到 config/settings.local.json；留空或目录不存在时只出无声视频。",
+    "enabled": true,
+    "wwise_project_dir": "",
+    "originals_dir": "",
+    "language": "SFX",
+    "prefer": "play_event",
+    "gain_db": 0
+  },
+
   "temp": {
     "dir": "runtime/temp",
     "keep_png_on_failure": true
