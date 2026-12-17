@@ -3134,9 +3134,12 @@ def _fatal(exc):
             fh.write(text + "\n")
     except Exception:
         pass
+    title = "UE4AStoVideo · 启动失败"
+    if len(sys.argv) > 1 and sys.argv[1] == "--run":
+        title = "UE4AStoVideo · 运行出错（%s）" % (sys.argv[2] if len(sys.argv) > 2 else "任务")
     try:
         from tkinter import messagebox
-        messagebox.showerror("UE4AStoVideo · 启动失败", text[-1200:])
+        messagebox.showerror(title, text[-1200:])
     except Exception:
         pass
 

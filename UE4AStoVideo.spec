@@ -9,7 +9,7 @@ a = Analysis(
     datas=[('config/camera_presets.json', 'config'), ('assets/icon.ico', 'assets')]
           + [(p, 'assets') for p in glob.glob('assets/*.gif')]
           + [(p, 'assets') for p in glob.glob('assets/notice_box*.png')],
-    hiddenimports=['uuid', 'logging', 'argparse', 're', 'struct', 'select', 'socket', 'threading', 'runpy', 'traceback', 'subprocess', 'json', 'time', 'mimetypes', 'webbrowser', 'http.server', 'urllib.request'],
+    hiddenimports=['uuid', 'logging', 'argparse', 're', 'struct', 'select', 'socket', 'threading', 'runpy', 'traceback', 'subprocess', 'json', 'time', 'mimetypes', 'webbrowser', 'http.server', 'urllib.request', 'zlib', 'shutil', 'xml', 'xml.etree', 'xml.etree.ElementTree', 'xml.parsers', 'xml.parsers.expat', 'pyexpat', '_elementtree'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
