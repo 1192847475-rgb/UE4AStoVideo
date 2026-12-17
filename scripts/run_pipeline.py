@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(ROOT, "src", "core"))
 import procutil  # noqa: E402
 import mp4_encoder  # noqa: E402
 import notify_audio  # noqa: E402
+import clip_layout  # noqa: E402
 from launcher import script_cmd  # noqa: E402
 
 
@@ -67,15 +68,15 @@ def collect_selection():
 
 
 def print_tasks(tasks):
-    print("\n%-4s %-40s %8s %6s  %-10s %s" %
-          ("#", "AS / AM 名称", "时长", "帧数", "状态", "Mesh"))
-    print("-" * 110)
+    print("\n%-4s %-40s %8s %6s %4s  %-10s %s" %
+          ("#", "AS / AM 名称", "时长", "帧数", "重复", "状态", "Mesh"))
+    print("-" * 116)
     for t in tasks:
         mesh = os.path.basename((t.get("mesh") or "").split(".")[-1]) if t.get("mesh") else "-"
-        print("%-4d %-40s %7.3fs %6s  %-10s %s" % (
+        print("%-4d %-40s %7.3fs %6s %4s  %-10s %s" % (
             t.get("index", 0), (t.get("as_name") or "")[:40],
             t.get("duration_sec") or 0.0, t.get("frames_at_60") or "-",
-            t.get("status"), mesh))
+            clip_layout.repeat_of(t), t.get("status"), mesh))
         for n in t.get("notes") or []:
             print("      · %s" % n)
 
@@ -100,15 +101,45 @@ def encode_task(t, frames_root, out_dir, cfg_raw, fps=None):
     target = os.path.join(out_dir, name + ".mp4")
     if os.path.isfile(target):
         print("  覆盖: %s" % target)
-    # 通知层音效：按帧目录里的 notify_sfx.json 从 Wwise 工程找音频、混成音轨
+
+    # 成片排布：重复 N 次 + 每段动画末尾补黑屏到 0.5s 刻度（按当前 fps 自适应）
+    plan = clip_layout.clip_plan(t.get("duration_sec") or 0.0, fps,
+                                 clip_layout.repeat_of(t))
+    enc_dir = frames
+    asm_dir = ""
+    if plan["repeat"] > 1 or plan["pad_frames"] > 0:
+        src_files = clip_layout.list_frames(frames)
+        if not src_files:
+            return name, None, "帧目录里没有 PNG"
+        asm_dir = os.path.join(frames_root, "_asm_%s" % name)
+        try:
+            if os.path.isdir(asm_dir):
+                shutil.rmtree(asm_dir, ignore_errors=True)
+            clip_layout.assemble_frames(src_files, asm_dir, plan)
+        except Exception as exc:
+            if os.path.isdir(asm_dir):
+                shutil.rmtree(asm_dir, ignore_errors=True)
+            return name, None, "拼帧失败: %s" % str(exc)[:120]
+        enc_dir = asm_dir
+        print("  ↻ 重复 %d 次 · 每段 %.3fs 动画 + %.3fs 黑屏 = %.3fs，成片 %.3fs / %d 帧"
+              % (plan["repeat"], plan["anim_frames"] / fps, plan["pad_frames"] / fps,
+                 plan["seg_sec"], plan["total_sec"], plan["total_frames"]))
+
+    # 通知层音效：按帧目录里的 notify_sfx.json 从 Wwise 工程找音频、混成音轨；
+    # 重复渲染时通知清单跟着复制到每段，音轨总长对齐成片总时长（黑屏段自然静音）
+    sfx_plan = clip_layout.expand_sfx_plan(notify_audio.load_plan(frames), plan)
     mix_wav, ainfo = None, {}
     try:
-        mix_wav, ainfo = notify_audio.build_audio_mix(frames, cfg_raw, ff)
+        mix_wav, ainfo = notify_audio.build_audio_mix(frames, cfg_raw, ff, plan=sfx_plan)
     except Exception as exc:
         print("  ! 通知音效处理异常（按无声视频继续）: %s" % str(exc)[:160])
     if ainfo.get("events"):
         print("  ♪ 音效: %s" % notify_audio.describe(ainfo))
-    ok, err, _ = mp4_encoder.encode(frames, target, ff, fps=fps, crf=crf, audio=mix_wav)
+    try:
+        ok, err, _ = mp4_encoder.encode(enc_dir, target, ff, fps=fps, crf=crf, audio=mix_wav)
+    finally:
+        if asm_dir and os.path.isdir(asm_dir):
+            shutil.rmtree(asm_dir, ignore_errors=True)
     if not ok:
         return name, None, err or "编码失败"
     if mix_wav and os.path.isfile(mix_wav):
@@ -150,7 +181,11 @@ def render_stream(cmd, ready, frames_root, out_dir, cfg_raw, fps):
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     print("\n=== 出片（渲完一个编一个）===")
     proc = procutil.popen(cmd, env=env)
-    dur = {t["as_name"]: (t.get("duration_sec") or 0.0) for t in ready}
+    dur = {}
+    for t in ready:
+        _p = clip_layout.clip_plan(t.get("duration_sec") or 0.0, fps,
+                                   clip_layout.repeat_of(t))
+        dur[t["as_name"]] = _p["total_sec"]
     results, bad, pending = [], 0, 0
 
     def flush_to(n):

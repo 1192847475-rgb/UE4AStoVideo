@@ -18,7 +18,7 @@
   "render": {
     "width": 1920,
     "height": 1080,
-    "fps": 60,
+    "fps": 30,
     "codec": "libx264",
     "pix_fmt": "yuv420p",
     "crf": 18,

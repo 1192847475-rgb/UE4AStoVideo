@@ -379,11 +379,13 @@ def _mix_all(items, out_wav, video_sec, ffmpeg):
                 pass
 
 
-def build_audio_mix(frames_dir, cfg_raw, ffmpeg):
+def build_audio_mix(frames_dir, cfg_raw, ffmpeg, plan=None):
     """为单个任务的成片构建音轨。
 
     返回 (wav_path or None, info)。info 至少含 events / played / missing / note。
     任何一步失败都不抛异常给出半截 wav（调用方直接出无声视频）。
+    plan: 可选的通知清单（重复渲染时由 clip_layout.expand_sfx_plan 展开后传入）；
+          为 None 时读 frames_dir/notify_sfx.json。
     """
     info = {"events": 0, "played": 0, "missing": [], "stop_events": 0,
             "voice_skipped": 0, "wav": None, "note": "", "files": []}
@@ -391,7 +393,8 @@ def build_audio_mix(frames_dir, cfg_raw, ffmpeg):
     if not cfg["enabled"]:
         info["note"] = "音效已关闭"
         return None, info
-    plan = load_plan(frames_dir)
+    if plan is None:
+        plan = load_plan(frames_dir)
     if not plan:
         info["note"] = "无通知元数据"
         return None, info

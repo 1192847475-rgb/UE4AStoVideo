@@ -103,6 +103,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import camera_demo
+import clip_layout
 import gifmeta
 import detect_env
 import selfclean
@@ -538,7 +539,7 @@ class App:
                 "从本机正在运行的 UE 编辑器里读出引擎与工程路径，自动填进配置\n"
                 "· 只读查询进程的启动参数，不改任何 git 配置\n"
                 "· 先打开带工程的编辑器（不是启动器），再点这里")
-        cols = ("no", "name", "dur", "frames", "mesh", "state")
+        cols = ("no", "name", "dur", "frames", "repeat", "mesh", "state")
         tree_box = tk.Frame(task, bg=CARD)
         tree_box.grid(row=1, column=0, sticky="nsew")
         tree_box.columnconfigure(0, weight=1)
@@ -549,6 +550,7 @@ class App:
                 ("name", "AS / AM 名称", 380, "w", True),
                 ("dur", "时长", 80, "e", False),
                 ("frames", "帧数", 60, "e", False),
+                ("repeat", "重复", 64, "center", False),
                 ("mesh", "Mesh（点一下换）", 200, "w", True),
                 ("state", "状态", 88, "center", False)):
             self.tree.heading(key, text=title)
@@ -664,10 +666,12 @@ class App:
         self.v_fps = tk.StringVar(value="30")
         ttk.Label(actions, text="帧率", style="BgMuted.TLabel").grid(row=0, column=4, padx=(0, 6))
         self.cmb_fps = ttk.Combobox(actions, textvariable=self.v_fps, width=5, state="readonly",
-                                    values=("60", "30", "24"))
+                                    values=("24", "30", "60"))
         self.cmb_fps.grid(row=0, column=5, padx=(0, 12))
         ToolTip(self.cmb_size, "1280×720 是预览档，比 1080p 快约 4 倍\n要看细节再切 1920×1080")
-        ToolTip(self.cmb_fps, "帧率越低帧数越少、渲染越快\n对轨看动作 30 够用，60 只在高速动作上有差别")
+        ToolTip(self.cmb_fps,
+                "帧率越低帧数越少、渲染越快\n对轨看动作 30 够用，60 只在高速动作上有差别\n"
+                "每段动画结束后会自动补黑屏，把该段时长补到 0.5 秒刻度（24/30/60 自动对齐帧数）")
         self.btn_interrupt = ttk.Button(actions, text="中断渲染", command=self.request_interrupt)
         self.btn_interrupt.grid(row=0, column=6, padx=(0, 8))
         self.btn_interrupt.state(["disabled"])
@@ -1299,7 +1303,7 @@ class App:
         if not self.tasks:
             tip = ("还没有读取 —— 点右上角「读取选中 AS / AM」" if not getattr(self, "cfg_missing", None)
                    else "还没有读取 —— 先填 config/settings.local.json 里的路径")
-            self.tree.insert("", "end", values=("", tip, "", "", "", ""))
+            self.tree.insert("", "end", values=("", tip, "", "", "", "", ""))
             return
         for i, t in enumerate(self.tasks, 1):
             ok = t.get("status") == "ready" and t.get("mesh")
@@ -1321,9 +1325,11 @@ class App:
             notes = "；".join(t.get("notes") or [])
             if notes:
                 name = "%s（%s）" % (name, self._translate(notes))
+            rep = clip_layout.repeat_of(t)
             self.tree.insert("", "end", iid=str(i - 1), tags=(tag,),
                              values=(i, name, "%.3fs" % (t.get("duration_sec") or 0),
-                                     t.get("frames_at_60") or "—", mesh, label))
+                                     t.get("frames_at_60") or "—",
+                                     "%d ▾" % rep, mesh, label))
 
     # --------------------------------------------------- Mesh：指定与记忆
     def _apply_mesh_overrides(self):
@@ -1357,12 +1363,20 @@ class App:
             self._trace("save job failed: %r" % (exc,))
 
     def _on_tree_click(self, event):
-        """点 Mesh 那一列 -> 弹出候选面板（默认值是按名字猜的，这里可以改）"""
+        """点「重复」列 -> 弹出 1~5 次数选择；点 Mesh 列 -> 弹出候选面板"""
         col = self.tree.identify_column(event.x)
         row = self.tree.identify_row(event.y)
         if not row:
             return
-        if col != "#5":
+        if col == "#5":
+            try:
+                idx = int(row)
+            except ValueError:
+                return
+            if 0 <= idx < len(self.tasks):
+                self._pick_repeat(idx, row)
+            return
+        if col != "#6":
             return
         try:
             idx = int(row)
@@ -1370,6 +1384,71 @@ class App:
             return
         if 0 <= idx < len(self.tasks):
             self._pick_mesh(idx)
+
+    def _pick_repeat(self, idx, row):
+        """重复次数下拉：点单元格后在它下方列出 1~5 次，当前值打勾。"""
+        old = getattr(self, "_repeat_menu", None)
+        if old is not None:
+            try:
+                old.destroy()
+            except Exception:
+                pass
+        cur = clip_layout.repeat_of(self.tasks[idx])
+        menu = tk.Menu(self.root, tearoff=0)
+        self._repeat_menu = menu
+        for n in range(clip_layout.MIN_REPEAT, clip_layout.MAX_REPEAT + 1):
+            label = ("✓ %d 次" % n) if n == cur else ("    %d 次" % n)
+            menu.add_command(label=label,
+                             command=lambda n=n, idx=idx: self._set_repeat(idx, n))
+        x = y = 0
+        try:
+            box = self.tree.bbox(row, "#5") or self.tree.bbox(row)
+            if box:
+                bx, by, _bw, bh = box
+                x = self.tree.winfo_rootx() + bx
+                y = self.tree.winfo_rooty() + by + bh
+            else:
+                x, y = self.root.winfo_pointerxy()
+        except Exception:
+            try:
+                x, y = self.root.winfo_pointerxy()
+            except Exception:
+                pass
+        try:
+            menu.tk_popup(x, y)
+        finally:
+            try:
+                menu.grab_release()
+            except Exception:
+                pass
+
+    def _set_repeat(self, idx, n):
+        """改某一行的重复次数（1~5），写回任务清单并刷新该行显示。"""
+        if not (0 <= idx < len(self.tasks)):
+            return
+        n = max(clip_layout.MIN_REPEAT, min(clip_layout.MAX_REPEAT, int(n)))
+        t = self.tasks[idx]
+        if clip_layout.repeat_of(t) == n and t.get("repeat") == n:
+            return
+        t["repeat"] = n
+        self._save_job()
+        iid = str(idx)
+        try:
+            vals = list(self.tree.item(iid, "values"))
+            if len(vals) >= 5:
+                vals[4] = "%d ▾" % n
+                self.tree.item(iid, values=vals)
+        except Exception:
+            self._render_tasks()
+        try:
+            fps = float(self.v_fps.get() or 30)
+        except (TypeError, ValueError):
+            fps = 30.0
+        plan = clip_layout.clip_plan(t.get("duration_sec") or 0.0, fps, n)
+        self.set_status(
+            "%s：重复 %d 次 · 每段 %.3fs（动画 %.3fs + 黑屏 %.3fs）· 成片 %.3fs"
+            % (t.get("as_name") or "", n, plan["seg_sec"],
+               plan["anim_frames"] / fps, plan["pad_frames"] / fps, plan["total_sec"]))
 
     def _pick_mesh(self, idx):
         """候选 Mesh 面板：左边名字，右边预渲染的缩略图。
@@ -2514,8 +2593,8 @@ class App:
                 continue
             try:
                 vals = list(self.tree.item(iid, "values"))
-                if len(vals) >= 6:
-                    vals[5] = label
+                if len(vals) >= 7:
+                    vals[6] = label
                     self.tree.item(iid, values=vals, tags=(tag,))
             except Exception:
                 pass

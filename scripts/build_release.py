@@ -60,6 +60,7 @@ FILES = (
     "src/core/updater.py",            # 应用内下载 + 替换 + 重启
     "src/core/mp4_encoder.py",        # ffmpeg 编码
     "src/core/notify_audio.py",       # 通知层音效：Wwise 解析 + 混音轨
+    "src/core/clip_layout.py",        # 重复次数 + 每段末尾黑屏补到 0.5s 刻度
     "src/core/procutil.py",           # 隐藏子进程黑窗
     "src/adapters/ue426/render_jobs.py",  # 编辑器内逐帧渲染
     "src/adapters/ue426/cbx.py",      # 编辑器内读取选中 AS
@@ -103,6 +104,15 @@ UE4 Animation Sequence / Montage → MP4 批量导出　开发者：CYEK　适�
   **不填或目录不存在时自动只出无声视频**，不影响出片。
 - `audio.enabled` 可整体开关音效，`audio.gain_db` 调整体音量，`audio.prefer`
   可选 `play_event`（1P，默认）或 `play_event_3p`。
+
+### 重复次数与黑屏补齐
+
+- 任务列表「帧数」和「Mesh」之间新增「重复」列，默认 `1`，点数字后的 `▾` 可选 `1~5` 次：
+  1 次只播一遍，大于 1 时把同一段动画依次重复多遍放进同一个 MP4。
+- 每段动画末尾自动补纯黑帧，把该段时长补到 0.5 秒刻度（整数或 x.5）：
+  如 `2.33s → 2.5s`、`2.8s → 3.0s`；`2.5s`、`2.0s` 已在刻度上不补。
+- 按所选帧率（24 / 30 / 60，默认 30）自动对齐帧数，成片总时长 = 重复次数 × 每段刻度时长；
+  通知层音效也会随每段重复，黑屏段为静音。
 
 ## 检查更新
 
