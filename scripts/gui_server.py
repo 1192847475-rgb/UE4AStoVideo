@@ -284,6 +284,8 @@ def collect_selection():
         return None, ("还没有填配置：%s\n\n打开 config/settings.local.json 填上路径"
                       "（可参照同目录的 settings.local.example.json），存盘后重启工具。"
                       % "、".join(miss))
+    latest = os.path.join(JOBS, "latest.json")
+    previous = os.stat(latest).st_mtime_ns if os.path.isfile(latest) else None
     remote = os.path.join(HERE, "ue_remote.py")
     entry = os.path.join(ROOT, "src", "adapters", "ue426", "cbx.py")
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
@@ -293,10 +295,16 @@ def collect_selection():
     except subprocess.TimeoutExpired:
         return None, "读取超时：UE 编辑器可能正忙，等一下再试。"
     out = (r.stdout or b"").decode("utf-8", "replace")
-    if "成功: True" not in out:
-        err = (r.stderr or b"").decode("utf-8", "replace")[-400:]
-        return None, "读取失败。请确认 UE 编辑器已打开、工程已加载。\n" + (out[-400:] + err)
-    payload = read_json(os.path.join(JOBS, "latest.json"))
+    if r.returncode or "成功: True" not in out:
+        err = (r.stderr or b"").decode("utf-8", "replace").strip()
+        detail = (out + "\n" + err).strip()
+        if "EditorUtilityLibrary" in detail:
+            return None, "请在 UE 启用 Editor Scripting Utilities 并重启编辑器。"
+        reason = next((line[3:] for line in detail.splitlines() if line.startswith("!! ")), "")
+        return None, (reason or err or "请确认工程已打开并启用 Python 远程执行。") + "\n" + detail[-600:]
+    if not os.path.isfile(latest) or os.stat(latest).st_mtime_ns == previous:
+        return None, "本次读取未生成新清单，请检查工具目录和编辑器日志。"
+    payload = read_json(latest)
     if not payload:
         return None, "读取失败：任务清单没有生成。"
     return payload, None
@@ -420,8 +428,15 @@ def start_render(params):
     # PYTHONUNBUFFERED：不设的话管道里的 print 会攒到进程结束才吐，
     # 界面上日志区一直空着，看起来像卡死
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
-    PROC = procutil.popen(cmd, cwd=ROOT, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, env=env)
+    try:
+        PROC = procutil.popen(cmd, cwd=ROOT, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, env=env)
+    except OSError as exc:
+        STATE["running"] = False
+        PROC = None
+        message = "无法启动渲染进程：%s" % exc
+        add_log(message)
+        return False, message
     threading.Thread(target=pump, args=(PROC, out_dir), daemon=True).start()
     return True, "已开始渲染 %d 个动画（AS / AM）" % len(ready)
 
@@ -468,6 +483,10 @@ class Handler(BaseHTTPRequestHandler):
                     k, v = kv.split("=", 1)
                     query[k] = v
 
+        if path == "/utv.jpeg":
+            with open(os.path.join(ROOT, "assets", "utv.jpeg"), "rb") as fh:
+                self._send(fh.read(), "image/jpeg")
+            return
         if path == "/api/ping":
             self._json({"ok": True})
             return
@@ -590,7 +609,7 @@ def main():
 
     port, srv = start_server()
     url = "http://127.0.0.1:%d" % port
-    print("UE4AStoVideo: %s" % url)
+    print("UE4toVideo: %s" % url)
     print("关闭本窗口即停止服务。")
     threading.Timer(0.8, lambda: open_browser(url)).start()
     try:

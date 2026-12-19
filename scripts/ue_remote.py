@@ -14,6 +14,8 @@
 
 import argparse
 import json
+import importlib.util
+import uuid
 import os
 import socket
 import sys
@@ -61,7 +63,7 @@ def plugin_py_dir():
             return ""
         for rel in PLUGIN_RELS:
             cand = os.path.join(base, *rel)
-            if os.path.isdir(cand):
+            if os.path.isfile(os.path.join(cand, "remote_execution.py")):
                 return cand
         return ""
 
@@ -104,31 +106,82 @@ TOOL_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCAL_MACHINE = (socket.gethostname() or "").upper()
 
 
-def patch_json():
-    """插件里的 remote_execution.py 是给 Python 3.7 写的，用了 json.loads(..., encoding=)，
-    Python 3.11 已移除该参数，这里打个兼容补丁。"""
-    orig = json.loads
+class _PluginJson:
+    """仅为老版 remote_execution.py 兼容已移除的 encoding 参数。"""
+    def __getattr__(self, name):
+        return getattr(json, name)
 
-    def loads(s, *a, **kw):
-        kw.pop("encoding", None)
-        return orig(s, *a, **kw)
-
-    json.loads = loads
+    @staticmethod
+    def loads(data, *args, **kwargs):
+        kwargs.pop("encoding", None)
+        return json.loads(data, *args, **kwargs)
 
 
 def load_client():
     global PLUGIN_PY
     PLUGIN_PY = plugin_py_dir()
-    if not os.path.isdir(PLUGIN_PY):
-        raise SystemExit("找不到插件 Python 目录: %s" % PLUGIN_PY)
-    if PLUGIN_PY not in sys.path:
-        sys.path.insert(0, PLUGIN_PY)
-    patch_json()
-    import remote_execution as rx
+    path = os.path.join(PLUGIN_PY, "remote_execution.py")
+    if not os.path.isfile(path):
+        raise SystemExit("引擎未提供 remote_execution.py，请检查引擎路径或使用本地桥接。")
+    spec = importlib.util.spec_from_file_location("remote_execution", path)
+    rx = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rx)
+    for name in ("_json", "json"):
+        if getattr(rx, name, None) is json:
+            setattr(rx, name, _PluginJson())
     return rx
 
 
-def discover(rx, timeout=12.0, loopback_only=True):
+def choose_target(nodes, prefix, project):
+    if prefix:
+        matches = [n for n in nodes if str(n.get("node_id", "")).startswith(prefix)]
+    elif project:
+        matches = [n for n in nodes if str(n.get("project_name") or "").lower() == project.lower()]
+        if not matches and len(nodes) == 1 and not nodes[0].get("project_name"):
+            matches = nodes
+    else:
+        matches = nodes
+    if len(matches) != 1:
+        raise ValueError("无法唯一匹配编辑器 %s，请重新自动检测 UE 或关闭同名工程。" % (prefix or project))
+    return matches[0]
+
+
+def local_request(entry, project):
+    """仅当用户主动在本机编辑器开启了桥接时使用。没有脚本内容或任意路径参数。"""
+    folder = os.path.join(TOOL_ROOT, "runtime", "bridge")
+    try:
+        with open(os.path.join(folder, "session.json"), encoding="utf-8") as fh:
+            info = json.load(fh)
+        if (not project or info["project"].lower() != project.lower()
+                or abs(time.time() - info["time"]) > 8):
+            return None
+    except (ValueError, OSError, KeyError, AttributeError, TypeError):
+        return None
+    key = uuid.uuid4().hex
+    path = os.path.join(folder, key)
+    with open(path + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump(dict(session=info["session"], entry=entry, time=time.time()), fh)
+    os.replace(path + ".tmp", path + ".request")
+    try:
+        start = time.monotonic()
+        end = start + 210
+        while time.monotonic() < end:
+            if os.path.isfile(path + ".request") and time.monotonic() - start > 15:
+                return {"success": False, "error": "本地桥接未响应，请重新打开桥接。"}
+            if os.path.isfile(path + ".reply"):
+                with open(path + ".reply", encoding="utf-8") as fh:
+                    return json.load(fh)
+            time.sleep(0.15)
+        return {"success": False, "error": "本地桥接超时，请检查 UE 编辑器。"}
+    finally:
+        for suffix in (".request", ".reply"):
+            try:
+                os.remove(path + suffix)
+            except OSError:
+                pass
+
+
+def discover(rx, timeout=12.0, loopback_only=True, project=""):
     """发现本机 UE 节点。
 
     loopback_only=True 时把 UDP 只绑在 127.0.0.1：不监听所有网卡，
@@ -149,8 +202,14 @@ def discover(rx, timeout=12.0, loopback_only=True):
         while time.time() - t0 < timeout:
             nodes = session.remote_nodes
             if nodes:
-                return session, nodes
+                # 同时启动多个工程时，等待本机所选工程应答。
+                if not project or any(str(n.get("machine", "")).upper() == LOCAL_MACHINE
+                                      and (n.get("project_name") or "").lower() == project.lower()
+                                      for n in nodes):
+                    return session, nodes
             time.sleep(0.5)
+        if session.remote_nodes and not bind_to_loopback:
+            return session, session.remote_nodes
         session.stop()
         return None, []
 
@@ -175,65 +234,63 @@ def main():
     ap.add_argument("--allow-remote", action="store_true", help="允许连接非本机节点（危险）")
     a = ap.parse_args()
 
+    project = os.path.splitext(os.path.basename(_cfg_ue().get("project_file") or ""))[0]
+    folder = os.path.join(TOOL_ROOT, "src", "adapters", "ue426")
+    entry = os.path.basename(a.file or "")
+    if (entry in ("cbx.py", "render_jobs.py") and not a.node and not a.allow_remote
+            and os.path.normcase(os.path.abspath(a.file)) == os.path.normcase(os.path.join(folder, entry))):
+        result = local_request(entry, project)
+        if result is not None:
+            print("成功: %s" % result.get("success"))
+            if result.get("error"):
+                print("!! " + result["error"])
+            return 0 if result.get("success") else 1
+
     rx = load_client()
     print("正在发现 UE 节点（UDP 239.0.0.1:6766）...")
-    session, nodes = discover(rx, a.timeout)
+    session, nodes = discover(rx, a.timeout, project=project if a.file and not a.node else "")
     if not session:
         print("!! 没有发现本机 UE 编辑器。依次确认：")
         print("   1) 编辑器已打开并加载了工程（不是 Epic 启动器）")
         print("   2) 编辑器里 Python Editor Script Plugin 的 Remote Execution 是开的")
         print("      （Project Settings 搜 Python；或在 Output Log 输入 py 1+1 看插件是否工作）")
         print("   3) 编辑器端与工具端的 Python 插件刚被重启过时，等 10 秒或重启编辑器再试")
-        print("   注：本工具只用 127.0.0.1 回环通信，不访问外网。")
+        print("   注：默认只连接本机编辑器。旧版可手动运行 src/adapters/ue426/local_bridge.py。")
         return 2
 
+    if not a.allow_remote:
+        nodes = [n for n in nodes if str(n.get("machine", "")).upper() == LOCAL_MACHINE]
     print("发现 %d 个节点：" % len(nodes))
-    local_nodes = []
     for n in nodes:
         machine = str(n.get("machine", "")).upper()
         is_local = (machine == LOCAL_MACHINE)
         tag = "  <本机>" if is_local else ""
         print("   id=%s  machine=%s  project=%s%s"
               % (n.get("node_id"), n.get("machine"), n.get("project_name"), tag))
-        if is_local:
-            local_nodes.append(n)
 
     if a.list:
         session.stop()
         return 0
 
-    if not a.allow_remote:
-        nodes = local_nodes
-        if not nodes:
-            print("!! 没有发现本机节点（本机名 %s）。为安全起见不会连接其他机器。" % LOCAL_MACHINE)
-            session.stop()
-            return 2
-
-    target = None
-    if a.node:
-        for n in nodes:
-            if str(n.get("node_id", "")).startswith(a.node):
-                target = n
-                break
-    if target is None:
-        target = nodes[0]
-    print("连接节点 %s (%s) ..." % (target.get("node_id"), target.get("machine")))
-    session.open_command_connection(target["node_id"])
+    if not nodes:
+        print("!! 未发现本机 UE 节点，请确认已启用远程执行或本地桥接。")
+        session.stop()
+        return 2
 
     try:
+        target = choose_target(nodes, a.node, project if a.file else "")
+    except ValueError as exc:
+        session.stop()
+        print("!! %s" % exc)
+        return 2
+    print("连接节点 %s (%s) ..." % (target.get("node_id"), target.get("machine")))
+    try:
+        session.open_command_connection(target["node_id"])
         if a.file:
             if not os.path.isfile(a.file):
                 print("!! 文件不存在: %s" % a.file)
                 return 2
-            # 被执行的脚本在编辑器里是 exec 运行的，拿不到自己的 __file__，
-            # 也就不知道自己属于哪个工具目录。先把输出目录塞进 builtins，
-            # 脚本（如 cbx.py）读它就知道该把 json 写到哪里。
-            jobs = os.path.join(TOOL_ROOT, "runtime", "jobs").replace("\\", "/")
-            inject = "import builtins; builtins.ASBX_JOBS_DIR = %r" % jobs
-            try:
-                session.run_command(inject, exec_mode=MODE_EVAL)
-            except Exception as exc:
-                print("!! 注入输出目录失败（继续执行）: %s" % exc)
+            # 引擎的 ExecuteFile 为脚本设置 __file__，无需修改编辑器 builtins。
             print("执行文件: %s" % a.file)
             res = session.run_command(a.file.replace("\\", "/"), exec_mode=MODE_EXEC_FILE)
         elif a.eval:
@@ -257,7 +314,6 @@ def main():
             print(err[:4000])
         return 0 if ok else 1
     finally:
-        session.close_command_connection()
         session.stop()
 
 

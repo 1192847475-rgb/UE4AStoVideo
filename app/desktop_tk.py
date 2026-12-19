@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""UE4AStoVideo · 桌面窗口（tkinter，纯标准库）
+"""UE4toVideo · 桌面窗口（Tkinter + Pillow）
 
 界面结构沿用网页版：任务列表 / 机位预设与参数 / 输出目录 / 日志。
 窗口可任意拉伸，各区域按比例伸缩；参数旁有 ? 悬停说明。
 
-  UE4AStoVideo.exe                  开窗口
-  UE4AStoVideo.exe --run <脚本> ...  在打包环境里执行 .py（内部子进程用）
+  UE4toVideo.exe                  开窗口
+  UE4toVideo.exe --run <脚本> ...  在打包环境里执行 .py（内部子进程用）
 """
 import os
 import re
@@ -103,6 +103,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import camera_demo
+from camera_diagram import CameraDiagram, Shot
 import clip_layout
 import gifmeta
 import detect_env
@@ -115,12 +116,15 @@ from version import APP_NAME, APP_VERSION, RELEASE_NOTES, RELEASE_BANNERS, UPDAT
 FONT = ("Microsoft YaHei UI", 9)
 MONO = ("Consolas", 9)
 MONO_BAD = ("Consolas", 9, "bold")
-BG = "#f6f7f9"
+BG = "#eff3f8"
+NAVY = "#132239"
+INK = "#162b46"
+TINT = "#e8f1ff"
 CARD = "#ffffff"
-LINE = "#e5e7eb"
-MUTED = "#6b7280"
-ACCENT = "#1668dc"
-ACCENT_HOVER = "#3b8ff0"
+LINE = "#dbe3ef"
+MUTED = "#60728a"
+ACCENT = "#205fe4"
+ACCENT_HOVER = "#164cc1"
 OK = "#12805c"
 WARN = "#b45309"
 # Mesh 缩略图只活在这个进程里：关掉工具就整个删掉，不占用户的盘
@@ -379,12 +383,12 @@ class App:
         except Exception:
             self.S = 1.0
 
-        root.title("UE4AStoVideo · AS / AM → MP4")
-        gw, gh = int(1180 * self.S), int(840 * self.S)
+        root.title("%s   %s    |    动画批量渲染" % (APP_NAME, APP_VERSION))
+        gw, gh = int(1280 * self.S), int(820 * self.S)
         gw = min(gw, int(root.winfo_screenwidth() * 0.92))
         gh = min(gh, int(root.winfo_screenheight() * 0.90))
         root.geometry("%dx%d" % (gw, gh))
-        root.minsize(min(gw, int(860 * self.S)), min(gh, int(560 * self.S)))
+        root.minsize(min(gw, int(980 * self.S)), min(gh, int(640 * self.S)))
         root.configure(bg=BG)
         self._init_style()
         self._build()
@@ -394,7 +398,7 @@ class App:
             pass
         self._apply_preset(self.presets[0] if self.presets else None)
         self._load_config()
-        self._render_tasks()          # 空列表也要先写一行提示，不是"没有读到选中项"
+        self._render_tasks()
         self.root.after(600, self._poll)
         # 更新公告：让窗口先画出来再弹，否则弹窗位置会跑偏
         self.root.after(900, self.show_notes)
@@ -429,17 +433,37 @@ class App:
         style.configure("BgMuted.TLabel", background=BG, foreground=MUTED, font=("Microsoft YaHei UI", 9))
         style.configure("H1.TLabel", background=CARD, font=("Microsoft YaHei UI", 13, "bold"))
         style.configure("H2.TLabel", background=CARD, font=("Microsoft YaHei UI", 9, "bold"))
-        style.configure("TButton", font=FONT, padding=(10, 4))
-        style.configure("Primary.TButton", font=FONT, padding=(16, 6))
-        style.map("Primary.TButton",
-                  background=[("!disabled", ACCENT), ("disabled", "#9dbdf0")],
-                  foreground=[("!disabled", "#ffffff"), ("disabled", "#ffffff")])
-        style.configure("Chip.TButton", font=("Microsoft YaHei UI", 9), padding=(10, 3))
-        style.configure("Treeview", font=FONT, rowheight=int(24 * self.S), background=CARD,
-                        fieldbackground=CARD, borderwidth=0)
-        style.configure("Treeview.Heading", font=("Microsoft YaHei UI", 9), foreground=MUTED)
-        style.configure("TEntry", font=FONT, fieldbackground="#ffffff")
-        style.configure("TCombobox", font=FONT)
+        style.configure("H2.TLabel", font=(FONT[0], 11, "bold"), foreground=INK)
+        style.configure("TButton", font=FONT, padding=(10, 5), relief="solid", borderwidth=1,
+                        background="#f4f7fc", foreground=INK, bordercolor="#d9e4f3",
+                        lightcolor="#f4f7fc", darkcolor="#f4f7fc", focuscolor=ACCENT)
+        style.map("TButton", background=[("disabled", "#f4f6fa"), ("pressed", "#dae9ff"),
+                                         ("active", TINT)], foreground=[("disabled", "#8292aa")],
+                  bordercolor=[("active", ACCENT)])
+        style.configure("Chip.TButton", padding=(6, 4))
+        for name, normal, hover, fg in (("Primary", ACCENT, ACCENT_HOVER, CARD),
+                                        ("Selected", TINT, "#d8e9ff", ACCENT),
+                                        ("Read", "#3275ff", ACCENT, CARD)):
+            key = name + ".TButton"
+            style.configure(key, padding=(6, 4) if name == "Selected" else (16, 8),
+                            font=(FONT[0], 9, "bold"), foreground=fg, background=normal,
+                            lightcolor=normal, darkcolor=normal)
+            style.map(key, background=[("disabled", "#90ade5"), ("active", hover), ("!disabled", normal)],
+                      bordercolor=[("disabled", "#90ade5"), ("!disabled", ACCENT if name == "Selected" else normal)],
+                      foreground=[("disabled", CARD), ("!disabled", fg)])
+        style.configure("Treeview", bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, font=FONT, rowheight=int(33 * self.S), background=CARD,
+                        fieldbackground=CARD, borderwidth=0, relief="flat")
+        style.map("Treeview", background=[("selected", "#dbe9ff")], foreground=[("selected", "#1246a5")])
+        style.configure("Treeview.Heading", font=(FONT[0], 9, "bold"), foreground="#506680",
+                        background="#f0f4fa", relief="flat", padding=(4, 6), borderwidth=0)
+        for key in ("TEntry", "TCombobox"):
+            style.configure(key, font=FONT, padding=4, fieldbackground="#f8fafd",
+                            bordercolor=LINE, lightcolor="#f8fafd", darkcolor="#f8fafd", foreground=INK)
+            style.map(key, bordercolor=[("focus", ACCENT)], fieldbackground=[("readonly", "#f8fafd")])
+        style.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor="#d9e3f1",
+                        lightcolor=ACCENT, darkcolor=ACCENT, borderwidth=0, thickness=int(5 * self.S))
+        style.configure("Vertical.TScrollbar", background=LINE, troughcolor="#f6f8fc",
+                        arrowcolor=MUTED, borderwidth=0, relief="flat", arrowsize=12)
         style.configure("TCheckbutton", background=CARD, font=FONT)
         style.configure("TLabelframe", background=CARD, borderwidth=1, relief="solid")
         style.configure("TLabelframe.Label", background=BG, foreground="#1f2328",
@@ -448,7 +472,7 @@ class App:
 
     def _card(self, parent, pad=12):
         outer = tk.Frame(parent, bg=LINE, bd=0)
-        inner = tk.Frame(outer, bg=CARD, padx=pad, pady=pad)
+        inner = tk.Frame(outer, bg=CARD, padx=pad, pady=pad if self.S > 1.1 else 9)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
         return outer, inner
 
@@ -456,36 +480,51 @@ class App:
     def _build(self):
         root = self.root
         root.columnconfigure(0, weight=1)
-        root.rowconfigure(1, weight=1)   # 任务列表
-
-        pad = tk.Frame(root, bg=BG, padx=int(14 * self.S), pady=int(12 * self.S))
-        pad.grid(row=0, column=0, rowspan=6, sticky="nsew")
+        root.rowconfigure(1, weight=1)
+        gap = int(12 * self.S)
+        pad = tk.Frame(root, bg=BG, padx=gap, pady=gap)
+        pad.grid(row=1, column=0, sticky="nsew")
         pad.columnconfigure(0, weight=1)
-        pad.rowconfigure(1, weight=2)
-        pad.rowconfigure(4, weight=3)
+        pad.rowconfigure(1, weight=3, minsize=int(174 * self.S))
+        pad.rowconfigure(4, weight=1, minsize=int(106 * self.S))
         self.pad = pad
 
-        # ---- 标题行
-        head = tk.Frame(pad, bg=BG)
-        head.grid(row=0, column=0, sticky="ew", pady=(0, int(10 * self.S)))
+        head = tk.Frame(root, bg=NAVY, padx=gap + 5, pady=int(9 * self.S))
+        head.grid(row=0, column=0, sticky="ew")
         head.columnconfigure(1, weight=1)
-        title_box = tk.Frame(head, bg=BG)
+        title_box = tk.Frame(head, bg=NAVY)
         title_box.grid(row=0, column=0, sticky="w")
-        tk.Label(title_box, text="AS / AM → MP4 批量渲染", bg=BG, fg="#1f2328",
-                 font=("Microsoft YaHei UI", 14, "bold")).pack(side="left")
-        # 标题后的问号：整条流程的动画演示（读取 → 机位 → 目录 → 渲染）
-        q_all = tk.Label(title_box, text="?", bg=BG, fg=ACCENT, cursor="hand2",
-                         font=("Microsoft YaHei UI", 12, "bold"))
+        # 从随包原图直接显示，画布视口聚焦人脸，不改写用户文件。
+        size = int(42 * self.S)
+        logo = tk.Canvas(title_box, width=size, height=size, bg=NAVY, highlightthickness=0)
+        logo.pack(side="left", padx=(0, gap))
+        try:
+            from PIL import Image, ImageTk
+            with Image.open(_asset_file("utv.jpeg")) as source:
+                source.thumbnail((size*3, size*2), Image.Resampling.LANCZOS)
+                self.brand_image = ImageTk.PhotoImage(source, master=root)
+            logo.create_image(size*.5-self.brand_image.width()*.35,
+                              size*.5-self.brand_image.height()*.34,
+                              image=self.brand_image, anchor="nw")
+        except (ImportError, OSError, tk.TclError, AttributeError):
+            logo.create_text(size/2, size/2, text="UTV", fill="white", font=("Segoe UI", 10, "bold"))
+        tk.Label(title_box, text=APP_NAME, bg=NAVY, fg=CARD,
+                 font=("Segoe UI", 15, "bold")).pack(side="left")
+        tk.Label(title_box, text="UTV   " + APP_VERSION, bg="#263e60", fg="#bfdbff",
+                 padx=6, pady=2, font=("Segoe UI", 9, "bold")).pack(side="left", padx=8)
+        # 在真实控件上演示导出流程
+        q_all = tk.Label(title_box, text="操作演示", bg=NAVY, fg="#a8cdff", cursor="hand2",
+                         font=("Microsoft YaHei UI", 9, "bold"))
         q_all.pack(side="left", padx=(int(7 * self.S), 0))
         ToolTip(q_all, "点一下看整个工具的流程演示\n（读取选中 AS / AM → 选机位 → 选输出目录 → 开始渲染）\n演示会在真实的按钮上逐个框出来，Esc 可随时停止")
         q_all.bind("<Button-1>", lambda _e: self.start_tour())
         # 标题右侧的伊蕾娜：点一下检查更新（有新版才弹下载询问）
-        upd_box = tk.Frame(head, bg=BG)
-        upd_box.grid(row=0, column=1, rowspan=2, sticky="w",
+        upd_box = tk.Frame(head, bg=NAVY)
+        upd_box.grid(row=0, column=1, sticky="e",
                      padx=(int(14 * self.S), 0), pady=(0, int(2 * self.S)))
         self.badge = GifBadge(
-            upd_box, _asset_file("update_elaina.gif"), BG,
-            height_px=int(52 * self.S), on_click=self.check_update,
+            upd_box, _asset_file("update_elaina.gif"), NAVY,
+            height_px=int(38 * self.S), on_click=self.check_update,
             tip="点一下检查更新\n当前版本 %s" % APP_VERSION)
         if self.badge.frames:
             self.badge.label.pack(side="left")
@@ -497,44 +536,30 @@ class App:
                                          command=self.check_update)
             self.btn_update.pack(side="left")
         # 图右边的小字引导：箭头指着 GIF，点哪儿都能触发检查
-        guide = tk.Frame(upd_box, bg=BG, cursor="hand2")
+        guide = tk.Frame(upd_box, bg=NAVY, cursor="hand2")
         guide.pack(side="left", padx=(int(6 * self.S), 0))
-        g_arrow = tk.Label(guide, text="←", bg=BG, fg=ACCENT, cursor="hand2",
-                           font=("Microsoft YaHei UI", 13, "bold"))
-        g_arrow.pack()
-        g_text = tk.Label(guide, text="点这里\n检查更新", bg=BG, fg=MUTED,
-                          font=("Microsoft YaHei UI", 8), justify="center", cursor="hand2")
+        g_text = tk.Label(guide, text="检查更新", bg=NAVY, fg="#c5d5ec", font=FONT, cursor="hand2")
         g_text.pack()
-        for w in (guide, g_arrow, g_text):
+        for w in (guide, g_text):
             w.bind("<Button-1>", lambda _e: self.check_update())
         ToolTip(guide, "看看有没有新版本\n"
                        "有新版本会直接下载安装，装完自动重启成新版\n"
                        "进度会显示在这里：上面是百分比，下面是已下载 / 总大小")
         # 更新进度：百分比在上、字节在下（左=已下载，右=总大小），平时不占位
-        self.upd_prog = tk.Frame(upd_box, bg=BG)
-        self.lbl_upd_pct = tk.Label(self.upd_prog, text="", bg=BG, fg=ACCENT,
+        self.upd_prog = tk.Frame(upd_box, bg=NAVY)
+        self.lbl_upd_pct = tk.Label(self.upd_prog, text="", bg=NAVY, fg="#a8cdff",
                                     font=("Microsoft YaHei UI", 10, "bold"))
         self.lbl_upd_pct.pack(anchor="w")
-        self.lbl_upd_bytes = tk.Label(self.upd_prog, text="", bg=BG, fg=MUTED,
+        self.lbl_upd_bytes = tk.Label(self.upd_prog, text="", bg=NAVY, fg="#c5d5ec",
                                       font=("Microsoft YaHei UI", 8))
         self.lbl_upd_bytes.pack(anchor="w")
-        lbl_ver = tk.Label(head, text="Animation Sequence / Montage → MP4 · UE 4.26 / 4.27 · %s"
-                                     % APP_VERSION, bg=BG, fg=MUTED, font=FONT)
-        lbl_ver.grid(row=1, column=0, sticky="w")
-        ToolTip(lbl_ver,
-                "适用版本：UE 4.26 / 4.27\n"
-                "· 4.26.2 已实测（当前工程就是这一版）\n"
-                "· 4.27 的 Python API 与 4.26 一致，可直接用\n"
-                "· 4.24 / 4.25 未验证；5.x 不支持（EditorLevelLibrary 等接口已改名）\n\n"
-                "两个插件必须启用：\n"
-                "· Python Editor Script Plugin（提供 Python 与 unreal 模块）\n"
-                "· Editor Scripting Utilities（提供 EditorLevelLibrary，4.26 早期版本缺它）")
-        self.btn_load = ttk.Button(head, text="读取选中 AS / AM", command=self.load_selection)
-        self.btn_load.grid(row=0, column=2, rowspan=2, sticky="e")
+        self.btn_load = ttk.Button(head, text="读取选中 AS / AM", style="Read.TButton",
+                                   command=self.load_selection)
+        self.btn_load.grid(row=0, column=2, sticky="e", padx=(gap * 2, 0))
         ToolTip(self.btn_load,
                 "让编辑器列出它当前选中的 Animation Sequence / Anim Montage\n"
                 "· 两种动画都能直接批量出片，时长与帧数按资产本身读取\n"
-                "· 只在本机通信（127.0.0.1 回环），不访问外网、不上传任何数据\n"
+                "· 优先使用回环发现，仅连接本机编辑器\n"
                 "· 首次运行 Windows 可能弹一次防火墙授权：允许或拒绝都能用，\n"
                 "  拒绝只是可能要多点一次\n"
                 "· 失败时红字会写具体原因（编辑器没开 / 插件没开 / 路径层数不对）")
@@ -544,9 +569,14 @@ class App:
         task_outer.grid(row=1, column=0, sticky="nsew")
         task.columnconfigure(0, weight=1)
         task.rowconfigure(1, weight=1)
-        self.task_hint = ttk.Label(task, text="先在 Content Browser 里 Ctrl 多选 AS / AM，再点右上角读取",
-                                   style="Muted.TLabel")
-        self.task_hint.grid(row=0, column=0, sticky="w", pady=(0, 6))
+        queue_header = tk.Frame(task, bg=CARD)
+        queue_header.grid(row=0, column=0, sticky="ew", pady=(0, 9))
+        ttk.Label(queue_header, text="渲染队列", style="H2.TLabel").pack(side="left")
+        self.queue_count = tk.Label(queue_header, text="0", bg=TINT, fg=ACCENT,
+                                    font=("Segoe UI", 9, "bold"), padx=7)
+        self.queue_count.pack(side="left", padx=8)
+        self.task_hint = ttk.Label(queue_header, text="Animation Sequence  /  Montage", style="Muted.TLabel")
+        self.task_hint.pack(side="left")
         # 提示里的路径清单可能很长：按卡片宽度折行，否则会把整行撑宽、
         # 把右边的按钮挤出窗口（实测 1195 宽的窗口就会截断）
         task.bind("<Configure>", self._on_task_resize)
@@ -560,19 +590,19 @@ class App:
                 "· 先打开带工程的编辑器（不是启动器），再点这里")
         cols = ("no", "name", "dur", "frames", "repeat", "mesh", "state")
         tree_box = tk.Frame(task, bg=CARD)
-        tree_box.grid(row=1, column=0, sticky="nsew")
+        tree_box.grid(row=1, column=0, columnspan=2, sticky="nsew")
         tree_box.columnconfigure(0, weight=1)
         tree_box.rowconfigure(0, weight=1)
-        self.tree = ttk.Treeview(tree_box, columns=cols, show="headings", selectmode="browse")
+        self.tree = ttk.Treeview(tree_box, columns=cols, show="headings", selectmode="browse", height=5)
         for key, title, width, anchor, stretch in (
-                ("no", "#", 40, "center", False),
-                ("name", "AS / AM 名称", 380, "w", True),
-                ("dur", "时长", 80, "e", False),
-                ("frames", "帧数", 60, "e", False),
-                ("repeat", "重复", 64, "center", False),
-                ("mesh", "Mesh（点一下换）", 200, "w", True),
-                ("state", "状态", 88, "center", False)):
-            self.tree.heading(key, text=title)
+                ("no", "#", 34, "center", False),
+                ("name", "动画名称", 134, "w", True),
+                ("dur", "时长", 68, "e", False),
+                ("frames", "帧 @60", 60, "e", False),
+                ("repeat", "重复", 50, "center", False),
+                ("mesh", "Mesh  /  点击更换", 120, "w", True),
+                ("state", "状态", 84, "center", False)):
+            self.tree.heading(key, text=title, anchor=anchor)
             self.tree.column(key, width=int(width * self.S), minwidth=int(width * 0.6 * self.S),
                              anchor=anchor, stretch=stretch)
         self.tree.grid(row=0, column=0, sticky="nsew")
@@ -580,7 +610,8 @@ class App:
         sb.grid(row=0, column=1, sticky="ns")
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.tag_configure("bad", foreground=WARN)
-        self.tree.tag_configure("guess", foreground="#9a6700")
+        self.tree.tag_configure("guess", foreground="#866117")
+        self.tree.tag_configure("stripe", background="#f7faff")
         self.tree.tag_configure("ok", foreground="#1f2328")
         # 渲染结束后的三种结果：出片 / 被中断 / 没轮到
         self.tree.tag_configure("doneok", foreground=OK)
@@ -589,26 +620,56 @@ class App:
         self.tree.bind("<Button-1>", self._on_tree_click)
         self.tree.bind("<Double-1>", self._on_tree_click)
 
+        self.empty = tk.Frame(tree_box, bg=CARD)
+        film = tk.Canvas(self.empty, width=int(42*self.S), height=int(32*self.S),
+                         highlightthickness=0, bg=CARD)
+        def fit_empty(event):
+            if event.height > 148*self.S:
+                if not film.winfo_manager():
+                    film.pack(before=self.empty_title, pady=(0, 8))
+            else:
+                film.pack_forget()
+        film.create_rectangle(1, 1, 41*self.S, 31*self.S, fill=TINT, outline="#b8cefa")
+        film.create_polygon(*(n*self.S for n in (17, 9, 28, 16, 17, 23)), fill=ACCENT)
+        for x in (4, 34):
+            for y in (5, 12, 19, 26):
+                film.create_rectangle(x*self.S, y*self.S, (x+3)*self.S, (y+2)*self.S,
+                                      fill="#94b6f3", outline="")
+        tree_box.bind("<Configure>", fit_empty)
+        self.empty_title = tk.Label(self.empty, bg=CARD, fg=INK, font=(FONT[0], 11, "bold"))
+        self.empty_title.pack()
+        tk.Label(self.empty, text="在内容浏览器中多选动画，然后点击右上方的读取按钮",
+                 bg=CARD, fg=MUTED, font=FONT).pack(pady=(4, 0))
+
         # ---- 机位
         cam_outer, cam = self._card(pad)
-        cam_outer.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+        cam_outer.grid(row=1, column=1, rowspan=4, sticky="nsew", padx=(gap, 0))
+        cam.rowconfigure(4, weight=1)
+        cam.grid_columnconfigure(0, minsize=int(260 * self.S))
         cam.columnconfigure(0, weight=1)
         cam_head = tk.Frame(cam, bg=CARD)
-        cam_head.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        lbl_cam = ttk.Label(cam_head, text="机位", style="H2.TLabel")
+        cam_head.grid(row=0, column=0, sticky="ew", pady=(0, 5))
+        lbl_cam = ttk.Label(cam_head, text="机位与构图", style="H2.TLabel")
         lbl_cam.pack(side="left")
-        self._q_hint(cam_head,
-                     "每个预设自带 ?：悬停只看参数说明，点一下会演示这一档的取景效果。\n"
-                     "演示在右侧预览里逐帧切换，Esc 可随时停止。", label=lbl_cam)
+        self._q_hint(cam_head, "打开三维机位与镜头画面对照，切换不同参数的动画演示。",
+                     on_click=lambda: self._open_demo("overview"))
+        lbl_cam.configure(cursor="hand2")
+        lbl_cam.bind("<Button-1>", lambda _: self._open_demo("overview"))
+        expand = tk.Label(cam_head, text="3D ↗", bg=CARD, fg=ACCENT, cursor="hand2",
+                          font=("Segoe UI", 9, "bold"))
+        expand.pack(side="left", padx=(int(7*self.S),0))
+        expand.bind("<Button-1>", lambda _: self._open_demo("overview"))
+        ToolTip(expand, "放大观察当前机位和 16:9 镜头画面")
+        self.cam_heading = cam_head
 
         chips = tk.Frame(cam, bg=CARD)
         chips.grid(row=1, column=0, sticky="ew")
         self.chip_box = chips
 
-        fields = tk.Frame(cam, bg=CARD)
+        fields = self.fields_panel = tk.Frame(cam, bg=CARD)
         fields.grid(row=2, column=0, sticky="ew", pady=(10, 0))
-        for i in range(4):
-            fields.columnconfigure(i, weight=1)
+        for i in range(2):
+            fields.columnconfigure(i, weight=1, uniform="field")
         self.v_az = tk.StringVar(value="0")
         self.v_el = tk.StringVar(value="8")
         self.v_fov = tk.StringVar(value="90")
@@ -624,7 +685,7 @@ class App:
 
         toggles = tk.Frame(cam, bg=CARD)
         toggles.grid(row=3, column=0, sticky="ew", pady=(8, 0))
-        ttk.Label(toggles, text="机位模式", style="Muted.TLabel").pack(side="left", padx=(0, 8))
+        ttk.Label(toggles, text="机位模式", style="Muted.TLabel").grid(row=0, column=0, sticky="w")
         self.v_mode = tk.StringVar(value="raw")
         mode_tip = ("三种模式的区别只在「角色要不要被拉回原点」和「相机动不动」：\n"
                     "· 保留位移：相机固定，角色按根位移真实跑动 → 与编辑器里预览动画的效果一致（默认）\n"
@@ -633,13 +694,23 @@ class App:
         for val, text in (("raw", "保留位移"), ("inplace", "原地表演"), ("follow", "跟随视角")):
             rb = ttk.Radiobutton(toggles, text=text, value=val, variable=self.v_mode,
                                  command=self._clear_preset)
-            rb.pack(side="left", padx=(0, 10))
+            rb.grid(row=1, column={"raw": 0, "inplace": 1, "follow": 2}[val], padx=(0, 6), pady=(4, 0))
             ToolTip(rb, mode_tip)
         q3 = tk.Label(toggles, text="?", bg=CARD, fg=ACCENT, font=("Microsoft YaHei UI", 9, "bold"),
                       cursor="hand2")
-        q3.pack(side="left")
+        q3.grid(row=0, column=0, sticky="e")
         ToolTip(q3, mode_tip + "\n\n点一下打开三种模式的动画演示（可手动前后翻）")
         q3.bind("<Button-1>", lambda _e: self._open_demo("mode"))
+
+        self.diagram = CameraDiagram(cam, (self.v_az, self.v_el, self.v_fov, self.v_margin), self.S)
+        self.diagram.grid(row=4, column=0, sticky="nsew", pady=(6, 0))
+        for view in self.diagram.views[:2]:
+            view.configure(cursor="hand2")
+            key = "az" if view.kind == "top" else "el"
+            view.bind("<Button-1>", lambda _, k=key: self._open_demo(k))
+            ToolTip(view, "点击查看角度变化和镜头画面的对照演示")
+        ToolTip(self.diagram.views[2], "左键旋转 · 中键或右键平移 · 滚轮缩放 · 双击复位。\n"
+                "蓝色是相机，橙色是角色。点「机位与构图」旁的 ? 放大观察。", delay=900)
 
         # ---- 输出目录
         out_outer, out = self._card(pad)
@@ -665,28 +736,36 @@ class App:
 
         # ---- 状态 + 渲染
         actions = tk.Frame(pad, bg=BG)
-        actions.grid(row=5, column=0, sticky="ew", pady=(10, 8))
+        actions.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(gap, 0))
         actions.columnconfigure(1, weight=1)
         self.dot = tk.Label(actions, text="●", bg=BG, fg="#c9ced6", font=("Microsoft YaHei UI", 10))
         self.dot.grid(row=0, column=0, sticky="w")
         status_box = tk.Frame(actions, bg=BG)
-        status_box.grid(row=0, column=1, sticky="w", padx=(4, 0))
-        self.status = tk.Label(status_box, text="就绪", bg=BG, fg=MUTED, font=FONT)
-        self.status.pack(side="left")
+        status_box.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+        self.status = tk.Label(status_box, text="就绪", bg=BG, fg=MUTED, font=FONT, anchor="w", width=1)
+        self.status.pack(side="left", fill="x", expand=True)
+        self.status_tip = ToolTip(self.status, "就绪")
         # 整批跑完后浮在「完成」右边：只开这一批实际写入的那个文件夹
         self.btn_open_done = ttk.Button(status_box, text="打开文件夹", style="Chip.TButton",
                                         command=self.open_batch_dir)
         ToolTip(self.btn_open_done, "打开这一批 mp4 所在的文件夹")
+        specs = self.specs_panel = ttk.Frame(cam)
+        specs.grid(row=5, column=0, sticky="ew", pady=(10, 0))
+        specs.columnconfigure(0, weight=1)
+        specs.columnconfigure(1, weight=1)
+        ttk.Separator(specs).grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        ttk.Label(specs, text="视频规格", style="H2.TLabel").grid(row=1, column=0, sticky="w")
+        ttk.Label(specs, text="MP4  /  H.264", style="Muted.TLabel").grid(row=1, column=1, sticky="e")
         self.v_size = tk.StringVar(value="1280×720")
-        ttk.Label(actions, text="分辨率", style="BgMuted.TLabel").grid(row=0, column=2, padx=(0, 6))
-        self.cmb_size = ttk.Combobox(actions, textvariable=self.v_size, width=12, state="readonly",
+        ttk.Label(specs, text="分辨率", style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=(8, 4))
+        self.cmb_size = ttk.Combobox(specs, textvariable=self.v_size, width=12, state="readonly",
                                      values=("1920×1080", "1280×720", "960×540"))
-        self.cmb_size.grid(row=0, column=3, padx=(0, 12))
+        self.cmb_size.grid(row=3, column=0, sticky="ew", padx=(0, 10))
         self.v_fps = tk.StringVar(value="30")
-        ttk.Label(actions, text="帧率", style="BgMuted.TLabel").grid(row=0, column=4, padx=(0, 6))
-        self.cmb_fps = ttk.Combobox(actions, textvariable=self.v_fps, width=5, state="readonly",
+        ttk.Label(specs, text="帧率  /  FPS", style="Muted.TLabel").grid(row=2, column=1, sticky="w", pady=(8, 4))
+        self.cmb_fps = ttk.Combobox(specs, textvariable=self.v_fps, width=5, state="readonly",
                                     values=("24", "30", "60"))
-        self.cmb_fps.grid(row=0, column=5, padx=(0, 12))
+        self.cmb_fps.grid(row=3, column=1, sticky="ew", padx=(0, 0))
         ToolTip(self.cmb_size, "1280×720 是预览档，比 1080p 快约 4 倍\n要看细节再切 1920×1080")
         ToolTip(self.cmb_fps,
                 "帧率越低帧数越少、渲染越快\n对轨看动作 30 够用，60 只在高速动作上有差别\n"
@@ -702,27 +781,35 @@ class App:
                                      command=self.start_render)
         self.btn_render.grid(row=0, column=7)
         # 进度条：日志被缓冲或渲染慢的时候，靠它证明还活着
-        self.pbar = ttk.Progressbar(actions, mode="determinate", maximum=100, value=0)
-        self.pbar.grid(row=1, column=1, columnspan=7, sticky="ew", pady=(6, 0))
+        track = tk.Frame(actions, bg=LINE, height=max(4, int(4 * self.S)))
+        track.grid(row=1, column=0, columnspan=8, sticky="ew", pady=(8, 0))
+        self.pbar = ttk.Progressbar(track, mode="determinate", maximum=100, value=0)
+        self.pbar.place(relwidth=1, relheight=1)
 
+        self.engine_label = tk.Label(cam_head, bg="#f0f5fc", fg="#3c587b", font=(FONT[0], 8), pady=3, padx=4)
+        self.engine_label.pack(side="right")
+        ToolTip(self.engine_label, "显示本地配置中的版本，未检测连接状态。\n"
+                "UE 4.26 / 4.27 · 4.20–4.25 实验适配 · UE5 暂不支持\n"
+                "需 Python Editor Script Plugin 和 Editor Scripting Utilities。\n"
+                "没有远程执行时，请在 UE 中手动运行 ue426/local_bridge.py。")
         # ---- 最底下：项目主页，点一下开浏览器（版本、源码、问题反馈都在这）
-        self.link_repo = tk.Label(pad, text="github.com/%s" % UPDATE_REPO, bg=BG,
+        self.link_repo = tk.Label(actions, text="项目主页  ↗", bg=BG,
                                   fg=ACCENT, cursor="hand2",
                                   font=("Microsoft YaHei UI", 9, "underline"))
-        self.link_repo.grid(row=6, column=0, pady=(0, int(2 * self.S)))
+        self.link_repo.grid(row=0, column=5, padx=(6, 20))
         self.link_repo.bind("<Button-1>", lambda _e: self._open_repo())
         self.link_repo.bind("<Enter>", lambda _e: self.link_repo.configure(fg=ACCENT_HOVER))
         self.link_repo.bind("<Leave>", lambda _e: self.link_repo.configure(fg=ACCENT))
         ToolTip(self.link_repo, "打开项目主页\n源码、历史版本、使用说明、问题反馈都在这里")
 
-        # ---- 日志（放在 actions 之上？修正行号：日志占 row 4）
+        # ---- 日志
         log_outer, log = self._card(pad)
         log_outer.grid(row=4, column=0, sticky="nsew", pady=(int(10 * self.S), 0))
         log.columnconfigure(0, weight=1)
         log.rowconfigure(1, weight=1)
         log_head = tk.Frame(log, bg=CARD)
         log_head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, int(6 * self.S)))
-        lbl_log = ttk.Label(log_head, text="日志", style="H2.TLabel")
+        lbl_log = ttk.Label(log_head, text="渲染日志", style="H2.TLabel")
         lbl_log.pack(side="left")
         self.log_badge = tk.Label(log_head, text="", bg=CARD, fg="#d14343",
                                   font=("Microsoft YaHei UI", 8))
@@ -737,9 +824,9 @@ class App:
                                          command=self.export_bad_log)
         self.btn_export_log.pack(side="right")
         self.btn_export_log.state(["disabled"])
-        self.log_text = tk.Text(log, font=MONO, bg="#0f1115", fg="#d6dae1", bd=0,
+        self.log_text = tk.Text(log, font=MONO, bg=NAVY, fg="#d6dae1", bd=0,
                                 insertbackground="#d6dae1", wrap="word", padx=int(10 * self.S),
-                                pady=int(8 * self.S), height=8, state="disabled")
+                                pady=int(8 * self.S), height=3, state="disabled")
         self.log_text.grid(row=1, column=0, sticky="nsew")
         # 标红 / 标黄：报错、失败、超时这类行看颜色就能定位
         self.log_text.tag_configure("err", foreground="#ff7b72", font=MONO_BAD)
@@ -749,10 +836,9 @@ class App:
         logsb.grid(row=1, column=1, sticky="ns")
         self.log_text.configure(yscrollcommand=logsb.set)
 
-        # 让日志区在竖直方向随窗口伸缩
-        pad.rowconfigure(4, weight=1)
-        self.root.rowconfigure(0, weight=1)
-
+        self.log_placeholder = tk.Label(self.log_text, text="等待渲染任务…", bg=NAVY,
+                                        fg="#99aecb", font=FONT)
+        self.log_placeholder.place(x=10, y=6)
         self._build_chips()
 
     def _q_hint(self, parent, text, on_click=None, label=None):
@@ -779,7 +865,8 @@ class App:
 
     def _field(self, parent, col, label, var, kind, tip):
         box = tk.Frame(parent, bg=CARD)
-        box.grid(row=0, column=col, sticky="ew", padx=(0 if col == 0 else int(8 * self.S), 0))
+        box.grid(row=col // 2, column=col % 2, sticky="ew", pady=(0, 5),
+                 padx=(0 if col % 2 == 0 else int(8 * self.S), 0))
         head = tk.Frame(box, bg=CARD)
         head.pack(anchor="w")
         lbl = tk.Label(head, text=label, bg=CARD, fg=MUTED, font=FONT)
@@ -790,7 +877,7 @@ class App:
         ToolTip(q, tip + "\n\n点一下看这个参数的三维演示")
         ToolTip(lbl, tip)
         q.bind("<Button-1>", lambda _e, k=kind: self._open_demo(k))
-        e = ttk.Entry(box, textvariable=var, font=("Consolas", 9))
+        e = ttk.Entry(box, textvariable=var, width=10, font=("Consolas", 10))
         e.pack(fill="x", pady=(int(3 * self.S), 0), ipady=int(2 * self.S))
         var.trace_add("write", lambda *_: self._clear_preset())
 
@@ -798,11 +885,14 @@ class App:
         for w in self.chip_box.winfo_children():
             w.destroy()
         self.preset_widgets = {}
-        for p in self.presets:
+        for col in (0, 2):
+            self.chip_box.columnconfigure(col, weight=1, uniform="preset")
+        for i, p in enumerate(self.presets):
+            col = (i % 2) * 2
             b = ttk.Button(self.chip_box, text=p.get("label") or p.get("id"),
                            style="Chip.TButton",
                            command=lambda pp=p: self._apply_preset(pp))
-            b.pack(side="left", padx=(0, 4), pady=2)
+            b.grid(row=i // 2, column=col, sticky="ew", pady=2)
             if p.get("tip"):
                 ToolTip(b, p["tip"])
             self.preset_widgets[p.get("id")] = b
@@ -810,7 +900,7 @@ class App:
             # 内容是「对齐预览（默认参数）→ 这个预设」，不再给笼统的总结演示
             q = tk.Label(self.chip_box, text="?", bg=CARD, fg=ACCENT, cursor="hand2",
                          font=("Microsoft YaHei UI", 9, "bold"))
-            q.pack(side="left", padx=(0, int(7 * self.S)))
+            q.grid(row=i // 2, column=col + 1, padx=int(6 * self.S))
             ToolTip(q, "%s：\n从「对齐预览」（默认参数）过渡到这一档的演示动画"
                        % (p.get("label") or p.get("id")))
             q.bind("<Button-1>", lambda _e, pp=p: self._open_preset_demo(pp))
@@ -841,10 +931,7 @@ class App:
 
     def _mark_preset(self):
         for pid, btn in self.preset_widgets.items():
-            try:
-                btn.state(["pressed"] if pid == self.preset_id else ["!pressed"])
-            except Exception:
-                pass
+            btn.configure(style="Selected.TButton" if pid == self.preset_id else "Chip.TButton")
 
     def _clear_preset(self, *_):
         if self.preset_id:
@@ -881,33 +968,41 @@ class App:
             camera_demo.show(self.root, kind, vals)
         except Exception as exc:
             self._trace("demo failed: %r" % (exc,))
+            self.set_status("演示未能打开，请检查机位参数", "err")
 
     def start_tour(self):
-        """标题后 ? 的流程演示：在真实控件上逐帧框出四个关键步骤"""
+        """每一步定位真实控件，不调用编辑器，也不改动任务。"""
         self._tour_stop()
         self._tour_mascot_show()
         self._tour_steps = [
-            (self.btn_load, "读取选中 AS / AM",
-             "在 Content Browser 里 Ctrl 多选 Animation Sequence 或 Anim Montage，再点这里。\n"
-             "工具会自动配好每个动画的骨骼 Mesh，读不到 Mesh 的行会标黄提示。"),
-            (self.chip_box.master, "选机位",
-             "点一个预设直接套用，或者自己改方位角 / 仰角 / 视野角 / 留白。\n"
-             "参数旁的 ? 点开有三维动画演示，看不懂角度的时候很管用。"),
-            (self.entry_out, "选输出目录",
-             "渲染出的 mp4 存到这里，建议放仓库外（桌面 / 视频目录）。"),
+            (self.btn_detect, "先连接编辑器",
+             "先打开 UE4 工程，再点自动检测。若进程路径不可读，工具会说明是否沿用了同名工程的配置。"),
+            (self.btn_load, "导入 AS 与 AM",
+             "在 UE 内容浏览器中按住 Ctrl 多选动画序列或蒙太奇，再点这里读取。"),
+            (self.tree, "检查渲染队列",
+             "点击 Mesh 列选择角色或预渲染缩略图。点击重复次数可选 1 至 5 次，只有就绪的任务会出片。"),
+            (self.chip_box, "选择机位预设",
+             "点击名称套用机位，点击旁边的 ? 只看效果。保留位移、原地表演和跟随视角可分别对比。"),
+            (self.fields_panel, "调整构图",
+             "方位角决定从哪一面拍，仰角控制高度，视野角控制视野范围，留白决定相机后退多少。点击 ? 可暂停或拖动动画。"),
+            (self.diagram if self.diagram.winfo_height() >= 80*self.S else self.cam_heading,
+             "观察三维空间",
+             "蓝色是相机，橙色是角色。左键旋转，中键或右键平移，滚轮缩放，双击复位。点机位与构图旁的 ? 打开放大视图。"),
+            (self.specs_panel, "选择视频规格",
+             "先用 720p、30 FPS 预览。需要观察快速动作时可切换到 60 FPS。"),
+            (self.entry_out, "指定输出目录",
+             "选择工具目录以外的文件夹。每段动画会用黑屏补齐到最近的半秒刻度，再按所选次数重复。"),
             (self.btn_render, "开始渲染",
-             "点一下就开始批量出片：中途不弹窗、不抢前台，整批跑完才响一声提醒。\n"
-             "渲到一半发现某个动画卡住，点左边的「中断渲染」：会先问你一次，\n"
-             "已出好的 mp4 不受影响，正在渲的那个半成品帧会被清理、日志标红可导出。"),
+             "点击开始后可在下方查看进度。中断会保留已经生成的视频。若有异常，可从渲染日志导出问题记录。"),
         ]
         self._tour_i = -1
         self.set_status("演示中… 点「下一步」继续，Esc 或「跳过」可停止", "run")
         self.root.bind("<Escape>", lambda _e: self._tour_stop(all_done=True))
         self._tour_next()
 
-    def _tour_next(self):
-        """一步一步走：不自动跳，等用户点「下一步」"""
-        self._tour_i += 1
+    def _tour_next(self, delta=1):
+        """手动翻页，允许回看上一步。"""
+        self._tour_i = max(0, self._tour_i + delta)
         if self._tour_i >= len(self._tour_steps):
             self._tour_stop(all_done=True)
             return
@@ -925,7 +1020,7 @@ class App:
         except Exception:
             return
         total = len(self._tour_steps)
-        hot = "#f08c00"
+        hot = "#18365d"
         pad = int(5 * self.S)
         frame_w = max(2, int(3 * self.S))
         for px, py, pw, ph in (
@@ -945,7 +1040,7 @@ class App:
         head.pack(fill="x")
         tk.Label(head, text="%d / %d · %s" % (idx, total, title), bg=hot, fg="#ffffff",
                  font=("Microsoft YaHei UI", 10, "bold"), anchor="w").pack(side="left")
-        skip = tk.Label(head, text="跳过 ✕", bg=hot, fg="#ffe8cc", cursor="hand2",
+        skip = tk.Label(head, text="跳过 ✕", bg=hot, fg="#bad5fa", cursor="hand2",
                         font=("Microsoft YaHei UI", 8, "underline"))
         skip.pack(side="right")
         skip.bind("<Button-1>", lambda _e: self._tour_stop(all_done=True))
@@ -955,7 +1050,12 @@ class App:
                        font=("Microsoft YaHei UI", 8, "underline"))
         nxt.pack(side="right", padx=(0, int(14 * self.S)))
         nxt.bind("<Button-1>", lambda _e: self._tour_next())
-        tk.Label(inner, text=desc, bg=hot, fg="#fff7e6", justify="left", anchor="w",
+        if idx > 1:
+            prev = tk.Label(head, text="← 上一步", bg=hot, fg="#bad5fa", cursor="hand2",
+                            font=("Microsoft YaHei UI", 8, "underline"))
+            prev.pack(side="right")
+            prev.bind("<Button-1>", lambda _: self._tour_next(-1))
+        tk.Label(inner, text=desc, bg=hot, fg="#e3efff", justify="left", anchor="w",
                  font=("Microsoft YaHei UI", 9),
                  wraplength=int(360 * self.S)).pack(fill="x", pady=(int(4 * self.S), 0))
 
@@ -966,6 +1066,11 @@ class App:
         root_h = self.root.winfo_height()
         bx = x + w // 2 - bw // 2
         by = y + h + pad + int(6 * self.S)
+        if x > bw + 3*pad and (h > 70*self.S or widget is self.diagram):
+            bx, by = x - bw - 3*pad, y
+        if self._tour_card is not None:
+            card = self._tour_card
+            card.place_configure(x=12 if x+w > root_w*.6 else root_w-card.winfo_reqwidth()-12)
         if by + bh > root_h - 8:                 # 下面放不下就翻到上面
             by = y - pad - bh - int(6 * self.S)
         bx = max(8, min(bx, root_w - bw - 8))
@@ -999,6 +1104,7 @@ class App:
             self.set_status("演示结束 · 有不懂的地方点参数旁的 ? 看动画", "ok")
         elif self._tour_i >= 0:
             self.set_status("就绪")
+        self._tour_i = -1
 
     # ------------------------------------------------------------ 演示里的小动画
     def _tour_mascot_show(self):
@@ -1070,11 +1176,14 @@ class App:
         except Exception as exc:
             self._trace("load config failed: %r" % (exc,))
             return
+        ue = cfg.get("ue") or {}
+        version = detect_env.engine_version(ue.get("engine_root")) or ue.get("engine_version", "").split("-")[0]
+        self.engine_label.configure(text=detect_env.version_label(version))
         self.cfg_missing = miss
-        if created or miss:
-            what = ("已生成 config/settings.local.json" if created else "配置还没填全")
+        if miss:
+            self._append_log(["待配置  config/settings.local.json", "、".join(miss)])
             self.task_hint.configure(
-                text="%s —— 请填写：%s" % (what, "、".join(miss)),
+                text="请先自动检测 UE，或手动补齐 %d 项路径" % len(miss),
                 style="Warn.TLabel")
             self._trace("first-run cfg created=%s missing=%s" % (created, miss))
         # 输出目录只在用户自己选过之后才回填；首次启动是空的，
@@ -1088,7 +1197,7 @@ class App:
             self._set_out_hint("")
         else:
             self.v_out.set("")
-            self._set_out_hint("首次渲染前必须先选一个输出目录，且不能选工具目录内部（会污染 git 提交）")
+            self._set_out_hint("请选择工具文件夹以外的输出目录")
         # 分辨率/帧率保持界面默认（720p30 预览档），不再被配置文件覆盖，
         # 否则每次启动都会被拉回 1080p60，慢得让人以为卡死
 
@@ -1111,15 +1220,18 @@ class App:
     def _on_task_resize(self, evt):
         """任务卡宽度变了就把提示文字的折行宽度跟着改（给右边的按钮留位置）"""
         try:
-            reserve = self.btn_detect.winfo_reqwidth() + 28
+            reserve = self.btn_detect.winfo_reqwidth() + int(154 * self.S)
         except Exception:
             reserve = 130
-        self.task_hint.configure(wraplength=max(240, evt.width - reserve))
+        self.task_hint.configure(wraplength=max(140, evt.width - reserve))
 
     # ------------------------------------------------------------ 自动识别
     def detect_ue(self):
         """点按钮：列出本机正在运行的 UE 编辑器，选一个就把路径写进配置"""
-        if getattr(self, "_detect_busy", False):
+        if gui_server.STATE.get("running"):
+            self.set_status("请等本批渲染完成后再切换工程", "run")
+            return
+        if getattr(self, "_detect_busy", False) or self.btn_load.instate(["disabled"]):
             return
         self._detect_busy = True
         self.btn_detect.state(["disabled"])
@@ -1127,14 +1239,26 @@ class App:
         self.task_hint.configure(text="正在查询本机运行中的 UE 编辑器…", style="Muted.TLabel")
         self.set_status("检测编辑器…", "run")
 
+        # 工作线程只做查询；主线程轮询结果，窗口关闭后不再访问 Tk。
+        import queue
+        results = queue.Queue()
+
         def work():
             try:
-                items = detect_env.list_editors()
-                self.root.after(0, lambda: self._detect_done(items, ""))
+                results.put((detect_env.list_editors(), ""))
             except Exception as exc:
-                self.root.after(0, lambda: self._detect_done([], str(exc)))
+                results.put(([], str(exc) or "进程查询失败"))
+
+        def finish():
+            try:
+                items, err = results.get_nowait()
+            except queue.Empty:
+                self.root.after(75, finish)
+                return
+            self._detect_done(items, err)
 
         threading.Thread(target=work, daemon=True).start()
+        self.root.after(75, finish)
 
     def _detect_done(self, items, err):
         self._detect_busy = False
@@ -1145,6 +1269,7 @@ class App:
             pass
         if err:
             self.task_hint.configure(text="检测失败：%s" % err[:110], style="Warn.TLabel")
+            self._append_log(["UE 检测失败  " + err])
             self.set_status("检测失败", "err")
             return
         if not items:
@@ -1170,6 +1295,9 @@ class App:
             self.cfg_missing = gui_server.missing_paths()
             self._render_tasks()
             return
+        if gui_server.STATE.get("running"):
+            self.set_status("渲染中，未切换工程", "run")
+            return
         self._apply_env(pick)
 
     def _pick_editor(self, items):
@@ -1183,7 +1311,7 @@ class App:
                  bg=BG, fg="#1f2328", font=FONT).pack(anchor="w", padx=16, pady=(14, 8))
         var = tk.StringVar(value="0")
         for i, it in enumerate(items):
-            head = it.get("project_name") or "（未加载工程）"
+            head = it.get("project_name") or "（工程名不可读）"
             ttk.Radiobutton(
                 dlg, text="%s   ·   pid %s   ·   %s" % (head, it.get("pid"),
                                                        it.get("version") or "版本未知"),
@@ -1217,10 +1345,33 @@ class App:
     def _apply_env(self, info):
         """把选中的编辑器信息写进 config/settings.local.json，然后重新读一遍配置"""
         try:
+            cfg = gui_server.load_cfg()
+            saved = cfg.get("ue") or {}
+            info = detect_env.resolve_editor(info, saved)
+            if not info.get("engine_root") or not info.get("project"):
+                missing = "、".join(label for key, label in (("engine_root", "引擎"), ("project", "工程"))
+                                  if not info.get(key))
+                message = "已检测到 %s（PID %s），%s路径不可读" % (
+                    info.get("project_name") or info["name"], info["pid"], missing)
+                self.task_hint.configure(text=message, style="Warn.TLabel")
+                self._append_log([message, "已保留原配置。请确认已打开工程，以相同权限运行，或填写 config/settings.local.json。"])
+                self.set_status("已检测到 UE · 待确认路径", "run")
+                return
             patch = detect_env.to_patch(info)
-            if not patch.get("ue"):
-                raise RuntimeError("没有从这个进程里读到引擎路径，可能权限不足")
-            gui_server.save_paths(patch)
+            old = saved.get("project_file") or ""
+            new = patch["ue"]["project_file"]
+            if info["reused"]:
+                # 检测成功但进程不提供完整路径，避免把推断值写回配置。
+                if "引擎" in info["reused"]:
+                    patch["ue"] = {"project_file": new}
+                if ("引擎" in info["reused"] and not gui_server.missing_paths(cfg)
+                        and os.path.normcase(new) == os.path.normcase(old)):
+                    patch = {}
+            if patch:
+                gui_server.save_paths(patch)
+            if os.path.normcase(new) != os.path.normcase(old):
+                self.tasks = []
+                self.job = ""
         except Exception as exc:
             messagebox.showerror("写入配置失败", str(exc)[:300], parent=self.root)
             self.set_status("写入配置失败", "err")
@@ -1236,17 +1387,18 @@ class App:
             return
         parts = []
         if info.get("project_name"):
-            parts.append("工程 %s" % info["project_name"])
-        if info.get("engine_root"):
-            parts.append("引擎 %s" % info["engine_root"])
+            parts.append(info["project_name"])
+        if info.get("version"):
+            parts.append("UE %s" % info["version"])
         if patch.get("ffmpeg"):
             parts.append("ffmpeg 已找到")
+        if info["reused"]:
+            parts.append("沿用%s路径" % "和".join(info["reused"]))
         self.task_hint.configure(
-            text="已自动配置：%s（来源：运行中的编辑器 pid %s）"
-                 % ("、".join(parts), info.get("pid")),
+            text="已检测到 %s" % ("  ·  ".join(parts)),
             style="Muted.TLabel")
-        self.set_status("配置已写入", "ok")
-        self._trace("auto config from pid=%s project=%s" % (info.get("pid"), info.get("project")))
+        self.set_status("已检测到 UE" if not patch else "配置已写入", "ok")
+        self._trace("detected pid=%s project=%s reused=%s" % (info.get("pid"), info.get("project_name"), info.get("reused")))
 
     # ------------------------------------------------------------ 动作
     def _open_repo(self):
@@ -1259,6 +1411,7 @@ class App:
 
     def set_status(self, text, kind=""):
         color = {"run": ACCENT, "ok": OK, "err": "#d14343"}.get(kind, "#c9ced6")
+        self.status_tip.text = text
         self.status.configure(text=text, fg=MUTED if kind == "" else color)
         self.dot.configure(fg=color)
 
@@ -1273,13 +1426,22 @@ class App:
 
     def load_selection(self):
         """读取 Content Browser 选中项：只在用户点按钮时触发，启动不去碰编辑器"""
+        if gui_server.STATE.get("running"):
+            self.set_status("渲染时不能替换当前队列", "run")
+            return
+        if getattr(self, "_detect_busy", False):
+            self.set_status("请等待 UE 检测完成", "run")
+            return
         self.btn_load.state(["disabled"])
         self.btn_load.configure(text="读取中…")
-        self.task_hint.configure(text="正在让 UE 读取 Content Browser 选中项")
+        self.task_hint.configure(text="正在读取内容浏览器中的选中项…", style="Muted.TLabel")
         self.set_status("读取选中项…", "run")
 
         def work():
-            payload, err = gui_server.collect_selection()
+            try:
+                payload, err = gui_server.collect_selection()
+            except Exception as exc:
+                payload, err = None, str(exc) or "读取任务清单失败"
             self.root.after(0, lambda: self._selection_done(payload, err))
 
         threading.Thread(target=work, daemon=True).start()
@@ -1288,11 +1450,12 @@ class App:
         self.btn_load.state(["!disabled"])
         self.btn_load.configure(text="读取选中 AS / AM")
         if err:
+            self._append_log(["读取失败  " + err])
             first = err.splitlines()[0]
             is_cfg = first.startswith("还没有填配置")
             self.task_hint.configure(
                 text=("读取失败：%s" % first[:80]) if not is_cfg else first[:160],
-                style="Warn.TLabel" if is_cfg else "Muted.TLabel")
+                style="Warn.TLabel")
             self.set_status("配置没填全" if is_cfg else "读取失败", "err")
             self._play_alert(False)
             self.tasks = []
@@ -1304,7 +1467,7 @@ class App:
         ready = [t for t in self.tasks if t.get("status") == "ready" and t.get("mesh")]
         guessed = [t for t in ready if t.get("mesh_source") == "guessed"]
         bare = [t for t in ready if t.get("mesh_materials") == 0]
-        hint = "共 %d 个，可渲染 %d 个" % (len(self.tasks), len(ready))
+        hint = "%d 个可渲染" % len(ready) if self.tasks else "未选中动画"
         parts = []
         if guessed:
             parts.append("%d 个 Mesh 是按名字猜的，不对就点 Mesh 列换" % len(guessed))
@@ -1319,11 +1482,12 @@ class App:
 
     def _render_tasks(self):
         self.tree.delete(*self.tree.get_children())
+        self.queue_count.configure(text=str(len(self.tasks)))
         if not self.tasks:
-            tip = ("还没有读取 —— 点右上角「读取选中 AS / AM」" if not getattr(self, "cfg_missing", None)
-                   else "还没有读取 —— 先填 config/settings.local.json 里的路径")
-            self.tree.insert("", "end", values=("", tip, "", "", "", "", ""))
+            self.empty_title.configure(text="请先自动检测 UE" if self.cfg_missing else "暂无动画任务")
+            self.empty.place(relx=0.5, rely=0.5, y=int(14 * self.S), anchor="center")
             return
+        self.empty.place_forget()
         for i, t in enumerate(self.tasks, 1):
             ok = t.get("status") == "ready" and t.get("mesh")
             mesh = (t.get("mesh") or "").split(".")[-1].split("/")[-1]
@@ -1345,7 +1509,7 @@ class App:
             if notes:
                 name = "%s（%s）" % (name, self._translate(notes))
             rep = clip_layout.repeat_of(t)
-            self.tree.insert("", "end", iid=str(i - 1), tags=(tag,),
+            self.tree.insert("", "end", iid=str(i - 1), tags=(tag,) if i % 2 else (tag, "stripe"),
                              values=(i, name, "%.3fs" % (t.get("duration_sec") or 0),
                                      t.get("frames_at_60") or "—",
                                      "%d ▾" % rep, mesh, label))
@@ -2072,22 +2236,10 @@ class App:
         """缩略图沿用界面上的机位，保证预览和正式出片是同一个视角。"""
         cfg = gui_server.load_cfg()
         try:
-            az = float(self.v_az.get())
-        except Exception:
-            az = 0.0
-        try:
-            el = float(self.v_el.get())
-        except Exception:
-            el = 8.0
-        try:
-            fov = float(self.v_fov.get())
-        except Exception:
-            fov = 90.0
-        try:
-            margin = float(self.v_margin.get())
-        except Exception:
-            margin = 1.6
-        return {"az": az, "el": el, "fov": fov, "margin": margin,
+            shot = Shot.parse(v.get() for v in self.diagram.variables)
+        except ValueError:
+            shot = Shot()
+        return {"az": shot.az, "el": shot.el, "fov": shot.fov, "margin": shot.margin,
                 "az_off": float((cfg.get("camera") or {}).get("az_offset_deg", -90.0))}
 
     @staticmethod
@@ -2158,6 +2310,9 @@ class App:
         return w, h
 
     def start_render(self):
+        if self.btn_load.instate(["disabled"]) or getattr(self, "_detect_busy", False):
+            self.set_status("请等待检测或读取完成", "run")
+            return
         ready = [t for t in self.tasks if t.get("status") == "ready" and t.get("mesh")]
         if not self.tasks:
             self.set_status("先点右上角「读取选中 AS / AM」", "err")
@@ -2218,6 +2373,11 @@ class App:
             }
         except ValueError:
             self.set_status("机位参数必须是数字", "err")
+            return
+        try:
+            Shot.parse(params[k] for k in ("az", "el", "fov", "margin"))
+        except ValueError as exc:
+            self.set_status(str(exc), "err")
             return
         # 导出的就是界面这一份清单：先写回 latest.json，再核对一遍，
         # 避免「界面选的是 A、导出的却是 B」这种对不上号的情况
@@ -2309,6 +2469,7 @@ class App:
     def _clear_log(self):
         self.log_text.configure(state="normal")
         self.log_text.delete("1.0", "end")
+        self.log_placeholder.place(x=10, y=6)
         self.log_text.configure(state="disabled")
         self.bad_log = []
         self.warn_log = []
@@ -2345,6 +2506,7 @@ class App:
     def _append_log(self, lines):
         if not lines:
             return
+        self.log_placeholder.place_forget()
         at_bottom = True
         try:
             at_bottom = self.log_text.yview()[1] > 0.995
@@ -2383,7 +2545,7 @@ class App:
             self.v_mode.get(), self.v_mode.get())
         ready = [t for t in self.tasks if t.get("status") == "ready" and t.get("mesh")]
         head = [
-            "UE4AStoVideo · 问题日志",
+            "UE4toVideo · 问题日志",
             "=" * 56,
             "导出时间   : %s" % time.strftime("%Y-%m-%d %H:%M:%S"),
             "渲染开始   : %s" % (time.strftime("%Y-%m-%d %H:%M:%S",
@@ -2875,10 +3037,10 @@ class App:
         if not tag:
             return None
         base = "https://github.com/%s/releases/download/%s/" % (UPDATE_REPO, tag)
-        # 打包脚本用 V0.4.1，tag 用 v0.4.1：附件名大小写得两个都试
+        # 兼容大小写不同的版本标签
         names = []
-        for n in ("UE4AStoVideo_%s_win64.zip" % tag.upper(),
-                  "UE4AStoVideo_%s_win64.zip" % tag):
+        for n in ("UE4toVideo_%s_win64.zip" % tag.upper(),
+                  "UE4toVideo_%s_win64.zip" % tag):
             if n not in names:
                 names.append(n)
         return {"name": names[0], "size": 0, "guess": True,
@@ -3239,9 +3401,9 @@ def _fatal(exc):
             fh.write(text + "\n")
     except Exception:
         pass
-    title = "UE4AStoVideo · 启动失败"
+    title = "UE4toVideo · 启动失败"
     if len(sys.argv) > 1 and sys.argv[1] == "--run":
-        title = "UE4AStoVideo · 运行出错（%s）" % (sys.argv[2] if len(sys.argv) > 2 else "任务")
+        title = "UE4toVideo · 运行出错（%s）" % (sys.argv[2] if len(sys.argv) > 2 else "任务")
     try:
         from tkinter import messagebox
         messagebox.showerror(title, text[-1200:])

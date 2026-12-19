@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""AS -> PNG 帧序列渲染器（在 UE4.26 编辑器内运行，由外部驱动）
+"""AS -> PNG 帧序列渲染器（在 UE4 编辑器内运行，由外部驱动）
 
 外部先写 runtime/ipc/command.json，再执行本文件。本文件只注册一个 tick 状态机
 然后立刻返回，渲染在编辑器 tick 里逐帧推进，进度写入 runtime/ipc/status.json。
@@ -18,6 +18,8 @@ command.json 字段：
     2. 不保存关卡、不创建资产、不修改任何原始资源
     3. 任一步出错都走 cleanup，并写 status.error
 """
+from __future__ import division, unicode_literals
+from io import open
 import json
 import math
 import os
@@ -32,14 +34,14 @@ def _detect_root():
     注入进编辑器后 __file__ 是脚本真实路径，可以往上推四级；
     cwd / 环境变量作为兜底。校验标准是目录下有 config 或 runtime。
     """
-    cands = [os.environ.get("AS_TOOL_ROOT") or ""]
+    cands = []
     try:
         here = os.path.abspath(__file__)
         cands.append(os.path.dirname(os.path.dirname(os.path.dirname(
             os.path.dirname(here)))))
     except NameError:
         pass
-    cands.append(os.getcwd())
+    cands.extend([os.environ.get("AS_TOOL_ROOT"), os.getcwd()])
     for c in cands:
         if not c:
             continue
@@ -59,8 +61,6 @@ STOP_FILE = os.path.join(IPC, "stop.flag")
 # 并让部分后处理/阴影行为与预览不一致。对象靠 label 前缀识别，不靠位置。
 STAGE_OFFSET = unreal.Vector(0.0, 0.0, 0.0)
 STAGE_PREFIX = "ASBX_STAGE"
-# 历史版本把舞台放在 z=-300000，purge 时一并清掉旧残留
-LEGACY_STAGE_Z = -250000.0
 DEFAULT_MATERIAL = "/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"
 
 # 方位角语义：0 = 相机正对模型正面。模型资产的"正面"未必是 -X，
@@ -113,8 +113,16 @@ def write_json(path, obj):
     用 os.replace 原子替换并退避重试；状态写失败也不能中断渲染。"""
     tmp = path + ".tmp"
     try:
+        data = json.dumps(obj, ensure_ascii=False, indent=2)
+        if not isinstance(data, type("")):
+            data = data.decode("utf-8")
+        if not hasattr(os, "replace"):
+            # UE 内置 Python 2 在 Windows 没有 replace，避免先删除旧状态文件。
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(data)
+            return True
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(obj, fh, ensure_ascii=False, indent=2)
+            fh.write(data)
     except Exception as exc:
         warn("tmp write failed: %s" % str(exc)[:80])
         return False
@@ -128,7 +136,7 @@ def write_json(path, obj):
             time.sleep(0.005)
     try:
         with open(path, "w", encoding="utf-8") as fh:
-            json.dump(obj, fh, ensure_ascii=False, indent=2)
+            fh.write(data)
         return True
     except Exception:
         pass
@@ -202,7 +210,8 @@ def _collect_montage_sound_notifies(anim):
     tmp = os.path.join(ROOT, "runtime", "temp",
                        "notify_%d_%d.t3d" % (os.getpid(), int(time.time() * 1000) % 1000000))
     try:
-        os.makedirs(os.path.dirname(tmp), exist_ok=True)
+        if not os.path.isdir(os.path.dirname(tmp)):
+            os.makedirs(os.path.dirname(tmp))
         task = unreal.AssetExportTask()
         for key, val in (("object", anim), ("filename", tmp), ("automated", True),
                          ("prompt", False), ("replace_identical", True),
@@ -268,7 +277,7 @@ def collect_sound_notifies(anim):
         return out
     if cls == "AnimSequence":
         try:
-            lib = unreal.AnimationLibrary
+            lib = getattr(unreal, "AnimationLibrary", None) or unreal.AnimationBlueprintLibrary
             for ev in lib.get_animation_notify_events(anim):
                 nt = _ue_prop(ev, "notify", "Notify")
                 if nt is None:
@@ -283,9 +292,29 @@ def collect_sound_notifies(anim):
         except Exception as exc:
             warn("AS 声音通知提取失败: %s" % str(exc)[:140])
     elif cls == "AnimMontage":
-        out = _collect_montage_sound_notifies(anim)
+        try:
+            out = _collect_montage_sound_notifies(anim)
+        except Exception as exc:
+            warn("AM 声音通知提取失败: %s" % str(exc)[:140])
     out.sort(key=lambda r: r["time"])
     return out
+
+
+def check_render_api():
+    required = ("EditorLevelLibrary.get_editor_world", "EditorLevelLibrary.spawn_actor_from_class",
+                "RenderingLibrary.export_render_target", "SceneCapture2D", "TextureRenderTarget2D",
+                "SkeletalMeshActor", "AnimationMode.ANIMATION_SINGLE_NODE", "load_asset",
+                "new_object", "register_slate_post_tick_callback", "unregister_slate_post_tick_callback")
+    missing = []
+    for name in required:
+        obj = unreal
+        for part in name.split("."):
+            obj = getattr(obj, part, None)
+        if obj is None:
+            missing.append(name)
+    if missing:
+        raise RuntimeError("Missing UE4 API: %s. Check Editor Scripting Utilities and Python plugin."
+                           % ", ".join(missing))
 
 
 class Renderer(object):
@@ -299,6 +328,7 @@ class Renderer(object):
         self.error = ""
         self.wait = 0
         self.started = time.time()
+        self._original_particles = None
         self.world = None
         self.actors = []
         self.mesh_actor = None
@@ -402,7 +432,10 @@ class Renderer(object):
         if comp is None:
             raise RuntimeError("skeletal mesh component not found")
         self.mesh_comp = comp
-        comp.set_skeletal_mesh(mesh)
+        try:
+            comp.set_skeletal_mesh(mesh)
+        except TypeError:
+            comp.set_skeletal_mesh(mesh, True)
         # 角色不投影：背板就贴在他身后几十厘米处，一投影就在背景上多出一团
         # 黑色人形，非常容易被误认为"画面里有两个模型"。原地表演场景里没有
         # 其他物体承影，关掉后只损失一点自阴影。
@@ -512,6 +545,11 @@ class Renderer(object):
         self.mesh = mesh
         self.anim = anim
         self.duration = float(task.get("duration_sec") or 0.0)
+        if self.duration <= 0:
+            try:
+                self.duration = float(self.mesh_comp.get_play_length())
+            except Exception:
+                warn("未读取到动画时长，将使用单帧预览")
         # 通知层音效：只收集，不发声；setup_camera 算完帧数后落盘给流水线混音
         self.sound_notifies = collect_sound_notifies(anim)
         if self.sound_notifies:
@@ -556,7 +594,7 @@ class Renderer(object):
         for step in (lambda: comp.set_animation_mode(unreal.AnimationMode.ANIMATION_SINGLE_NODE),
                      lambda: comp.set_animation(self.anim),
                      lambda: comp.set_enable_anim_notify(True),
-                     lambda: comp.set_update_animation_in_editor(True),
+                     lambda: self._enable_editor_anim(comp),
                      lambda: comp.set_play_rate(0.0),
                      lambda: comp.set_position(0.0, False)):
             try:
@@ -1093,12 +1131,7 @@ class Renderer(object):
             pass
 
     def purge_stale(self):
-        """清掉上一轮留在关卡里的舞台对象。
-
-        舞台现在放在世界原点附近，无法再用坐标区分"自己放的"和"关卡原有的"，
-        因此改为只认 label 前缀 STAGE_PREFIX。额外保留 z < -250000 的旧规则，
-        用于清理历史版本（舞台曾在地下 30 万单位）留下的残留。
-        """
+        """只按工具舞台标记清理，不能用关卡里的 Z 坐标判断所有权。"""
         try:
             actors = unreal.EditorLevelLibrary.get_all_level_actors()
         except Exception as exc:
@@ -1110,13 +1143,7 @@ class Renderer(object):
                 label = a.get_actor_label()
             except Exception:
                 label = ""
-            mine = str(label).startswith(STAGE_PREFIX)
-            if not mine:
-                try:
-                    mine = a.get_actor_location().z <= LEGACY_STAGE_Z
-                except Exception:
-                    mine = False
-            if not mine:
+            if not str(label).startswith(STAGE_PREFIX + "_"):
                 continue
             done = False
             try:
@@ -1157,13 +1184,22 @@ class Renderer(object):
         except Exception:
             pass
         try:
-            world = self.world or unreal.EditorLevelLibrary.get_editor_world()
-            for ws in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.WorldSettings):
-                for c in ws.get_components_by_class(unreal.ParticleSystemComponent):
-                    comps.append(c)
+            comps.extend(self._new_world_particles())
         except Exception:
             pass
         return comps
+
+    def _world_particles(self):
+        world = self.world or unreal.EditorLevelLibrary.get_editor_world()
+        for ws in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.WorldSettings):
+            for component in ws.get_components_by_class(unreal.ParticleSystemComponent):
+                yield ws, component
+
+    def _new_world_particles(self):
+        if self._original_particles is not None:
+            for _, component in self._world_particles():
+                if component.get_path_name() not in self._original_particles:
+                    yield component
 
     def _sync_particle_time(self):
         """粒子按编辑器墙钟 dt 推进，而动画时间是每帧人工步进的 1/fps。
@@ -1214,17 +1250,19 @@ class Renderer(object):
                     warn("particle time sync failed: %s" % str(exc)[:120])
 
     def _purge_world_particles(self, reason=""):
-        """清掉挂在 WorldSettings 上的遗留粒子组件（非附着发射器 / 上次异常退出残留）"""
+        """保留渲染前已有的世界粒子。"""
         removed = 0
+        if self._original_particles is None:
+            return 0
         try:
-            world = self.world or unreal.EditorLevelLibrary.get_editor_world()
-            for ws in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.WorldSettings):
-                for c in list(ws.get_components_by_class(unreal.ParticleSystemComponent)):
-                    try:
-                        c.destroy_component(ws)
-                        removed += 1
-                    except Exception:
-                        pass
+            for ws, c in list(self._world_particles()):
+                if c.get_path_name() in self._original_particles:
+                    continue
+                try:
+                    c.destroy_component(ws)
+                    removed += 1
+                except Exception:
+                    pass
         except Exception:
             pass
         if removed:
@@ -1299,6 +1337,10 @@ class Renderer(object):
 
         if self.phase in ("init", "next_task"):
             if self.phase == "init":
+                try:
+                    self._original_particles = {c.get_path_name() for _, c in self._world_particles()}
+                except Exception:
+                    warn("Cannot identify world particles; leaving them untouched")
                 self.purge_stale()
                 self.load_tasks()
                 if not self.tasks:
@@ -1489,6 +1531,7 @@ class Renderer(object):
         try:
             if _state.get("handle") is not None:
                 unreal.unregister_slate_post_tick_callback(_state["handle"])
+                unreal._asbx_tick_handle = None
                 _state["handle"] = None
         except Exception:
             pass
@@ -1505,6 +1548,7 @@ def main():
     if not cmd.get("out_dir"):
         warn("out_dir missing")
         return
+    check_render_api()
     if not os.path.isdir(cmd["out_dir"]):
         os.makedirs(cmd["out_dir"])
 

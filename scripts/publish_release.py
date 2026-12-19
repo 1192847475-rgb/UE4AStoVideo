@@ -67,7 +67,7 @@ def gh_token():
 
 def make_zip(dst_dir, version, out_dir):
     """打 zip：里面带一层目录名，别人解压不会散落一地"""
-    name = "UE4AStoVideo_%s_%s.zip" % (version, PLATFORM)
+    name = "UE4toVideo_%s_%s.zip" % (version, PLATFORM)
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, name)
     top = os.path.basename(dst_dir.rstrip("\\/"))
@@ -98,7 +98,7 @@ def api(path, token, method="POST", data=None, raw=None, ctype="application/json
     req.add_header("Authorization", "Bearer " + token)
     req.add_header("Accept", "application/vnd.github+json")
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
-    req.add_header("User-Agent", "UE4AStoVideo-publisher")
+    req.add_header("User-Agent", "UE4toVideo-publisher")
     if body is not None:
         req.add_header("Content-Type", ctype)
     try:
@@ -112,7 +112,7 @@ def api(path, token, method="POST", data=None, raw=None, ctype="application/json
 def ensure_tag(tag, version):
     """本地没有就打上并推送（Release 必须对应一个真实存在的 tag）"""
     if tag not in sh(["git", "tag", "-l"]).split():
-        sh(["git", "tag", "-a", tag, "-m", "UE4AStoVideo %s" % version], check=True)
+        sh(["git", "tag", "-a", tag, "-m", "UE4toVideo %s" % version], check=True)
         print("本地已打 tag %s" % tag)
     r = sh(["git", "push", "origin", tag])
     print("push tag: %s" % (r.splitlines()[-1] if r else "完成"))
@@ -142,7 +142,7 @@ def release_body(version, notes_file):
             # 醒目大字报：Markdown 一级标题就是页面最大的粗体字
             lines += ["# %s" % banner, ""]
         lines += [
-            "**UE4AStoVideo %s**　UE4 Animation Sequence / Montage → MP4 批量导出（适配 UE 4.26 / 4.27）" % version,
+            "**UE4toVideo %s**　UE4 Animation Sequence / Montage → MP4 批量导出（适配 UE 4.26 / 4.27，4.20–4.25 实验适配）" % version,
             "",
         ]
         # 按重要程度分组：新增 → 修复 → 优化 → 注意（同组内保持 version.py 里的先后顺序）
@@ -158,16 +158,16 @@ def release_body(version, notes_file):
             "",
             "### 下载与安装",
             "",
-            "1. 下载下方 `UE4AStoVideo_%s_%s.zip`" % (version, PLATFORM),
+            "1. 下载下方 `UE4toVideo_%s_%s.zip`" % (version, PLATFORM),
             "2. 解压到任意目录（比如 `D:\\Tools\\`），不要放在 UE 工程目录里",
-            "3. 双击 `UE4AStoVideo.exe`，首次启动按提示填 `config/settings.local.json`（或点「自动检测 UE」）",
+            "3. 双击 `UE4toVideo.exe`，首次启动按提示填 `config/settings.local.json`（或点「自动检测 UE」）",
             "",
         ]
         return "\n".join(lines)
     log = sh(["git", "log", "--pretty=- %s", "-8"])
-    return """## UE4AStoVideo %s
+    return """## UE4toVideo %s
 
-UE4 Animation Sequence → MP4 批量导出　适配 UE 4.26 / 4.27
+UE4 Animation Sequence → MP4 批量导出　适配 UE 4.26 / 4.27，4.20–4.25 实验适配
 
 ### 这个版本改了什么
 
@@ -175,9 +175,9 @@ UE4 Animation Sequence → MP4 批量导出　适配 UE 4.26 / 4.27
 
 ### 怎么用
 
-1. 下载下方 `UE4AStoVideo_%s_%s.zip`
+1. 下载下方 `UE4toVideo_%s_%s.zip`
 2. 解压到任意目录（比如 `D:\\Tools\\`），不要放在 UE 工程目录里
-3. 双击 `UE4AStoVideo.exe`，首次启动会生成配置模板并红字提示要填的 4 个路径
+3. 双击 `UE4toVideo.exe`，首次启动会生成配置模板并红字提示要填的 4 个路径
 4. 填好 `config/settings.local.json` 后重启 → UE 里多选 AS → 点「读取选中 AS」
 """ % (version, log, version, PLATFORM)
 
@@ -197,7 +197,7 @@ def upload(owner, repo, version, tag, zip_path, zip_name, notes_file):
     if not rel:
         rel = api("/repos/%s/%s/releases" % (owner, repo), token, data={
             "tag_name": tag,
-            "name": "UE4AStoVideo %s" % version,
+            "name": "UE4toVideo %s" % version,
             "body": release_body(version, notes_file),
             "draft": False,
             "prerelease": False,
@@ -224,7 +224,7 @@ def upload(owner, repo, version, tag, zip_path, zip_name, notes_file):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", default=os.path.join(os.path.dirname(ROOT), "UE4AStoVideo"))
+    ap.add_argument("--src", default=os.path.join(os.path.dirname(ROOT), "UE4toVideo"))
     ap.add_argument("--out", default=os.path.join(os.path.dirname(ROOT), "dist_release"))
     ap.add_argument("--tag", default="v" + br.VERSION.lstrip("Vv").lower())
     ap.add_argument("--upload", action="store_true", help="创建 GitHub Release 并上传")

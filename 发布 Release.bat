@@ -1,9 +1,9 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title UE4AStoVideo · 发布 Release
+title UE4toVideo · 发布 Release
 echo ============================================
-echo   1) 压缩使用版 ..\UE4AStoVideo 成 zip
+echo   1) 压缩使用版 ..\UE4toVideo 成 zip
 echo   2) 打 tag 并推送
 echo   3) 建 GitHub Release 并上传 zip
 echo ============================================

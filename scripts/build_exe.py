@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""打包 UE4AStoVideo.exe
+"""打包 UE4toVideo.exe
 
 为什么要单独一个脚本：打 exe 的解释器必须自带 tkinter。
 WorkBuddy / 一些精简版 Python 没编 tkinter，用它打出来的包一启动就
@@ -17,7 +17,7 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SPEC = os.path.join(ROOT, "UE4AStoVideo.spec")
+SPEC = os.path.join(ROOT, "UE4toVideo.spec")
 TOOLS = os.path.join(ROOT, ".buildtools")          # 本地 PyInstaller，不污染系统环境
 CFG = os.path.join(ROOT, "config", "build_env.json")
 
@@ -58,7 +58,7 @@ def probe(py):
         "import sys\n"
         "d={'v':sys.version.split()[0]}\n"
         "try:\n"
-        "    import tkinter; d['tk']=str(tkinter.TkVersion)\n"
+        "    import tkinter, PIL.ImageTk; d['tk']=str(tkinter.TkVersion)\n"
         "except Exception: d['tk']=None\n"
         "try:\n"
         "    import PyInstaller; d['pyi']=PyInstaller.__version__\n"
@@ -89,7 +89,7 @@ def main():
         if picked is None and info.get("tk"):
             picked = (py, info)
     if not picked:
-        print("\n没找到带 tkinter 的 Python，装一个官方 CPython 3.11/3.12 再试。")
+        print("\n需要带 tkinter 和 Pillow 的 Python 3.11/3.12。请安装 Pillow 后重试。")
         return 1
 
     py, info = picked
@@ -114,14 +114,14 @@ def main():
         print("打包失败")
         return 1
 
-    src = os.path.join(ROOT, "dist", "UE4AStoVideo.exe")
+    src = os.path.join(ROOT, "dist", "UE4toVideo.exe")
     if not os.path.isfile(src):
         print("没找到产物: %s" % src)
         return 1
 
     # 一启动就崩的那种包，体积会明显偏小；tkinter 进来一般 +2MB 左右
     size = os.path.getsize(src)
-    warn = os.path.join(ROOT, "build", "UE4AStoVideo", "warn-UE4AStoVideo.txt")
+    warn = os.path.join(ROOT, "build", "UE4toVideo", "warn-UE4toVideo.txt")
     if os.path.isfile(warn):
         with open(warn, encoding="utf-8", errors="replace") as fh:
             bad = [ln for ln in fh if "missing module named tkinter" in ln
@@ -132,7 +132,7 @@ def main():
                 print("  " + ln.strip())
             return 1
 
-    dst = os.path.join(ROOT, "UE4AStoVideo.exe")
+    dst = os.path.join(ROOT, "UE4toVideo.exe")
     note = ""
     try:
         shutil.copy2(src, dst)
@@ -150,7 +150,7 @@ def main():
             note = "旧版本当时正在运行，已改名为 %s（关掉工具后可删）" % os.path.basename(old)
         except Exception as exc:
             print("\n目标 exe 正被占用，且无法挪开：%s" % exc)
-            print("关掉 UE4AStoVideo 再跑一次。")
+            print("关掉 UE4toVideo 再跑一次。")
             return 1
 
     print("\n完成: %s  (%.1f MB)" % (dst, size / 1024.0 / 1024.0))

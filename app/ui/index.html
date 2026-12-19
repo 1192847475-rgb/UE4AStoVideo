@@ -6,8 +6,8 @@
 <title>AS 批量渲染</title>
 <style>
 :root{
-  --bg:#f6f7f9; --card:#ffffff; --line:#e5e7eb; --text:#1f2328; --muted:#6b7280;
-  --accent:#1668dc; --accent-soft:#eaf1fd; --ok:#12805c; --warn:#b45309;
+  --bg:#eff3f8; --card:#ffffff; --line:#dbe3ef; --text:#162b46; --muted:#6b7280;
+  --accent:#205fe4; --accent-soft:#eaf1fd; --ok:#12805c; --warn:#b45309;
   --mono:"Cascadia Mono","Consolas","Courier New",monospace;
 }
 *{box-sizing:border-box}
@@ -69,7 +69,7 @@ td.num{font-variant-numeric:tabular-nums;color:#374151}
 .row .grow{flex:1}
 select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;
   font:inherit;color:var(--text)}
-.log{margin:0;background:#0f1115;color:#d6dae1;border-radius:10px;padding:12px 14px;
+.log{margin:0;background:#132239;color:#d6dae1;border-radius:10px;padding:12px 14px;
   font-family:var(--mono);font-size:12px;line-height:1.6;flex:1;min-height:120px;
   overflow:auto;white-space:pre-wrap;word-break:break-all}
 .log:empty::before{content:"等待开始…";color:#5b6472}
@@ -96,24 +96,34 @@ select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;backgroun
   table{font-size:12.5px}
   th,td{padding:7px 6px}
 }
-.tip{position:fixed;z-index:99;max-width:280px;background:#1f2328;color:#f3f4f6;
+.tip{position:fixed;z-index:99;max-width:280px;background:#162b46;color:#f3f4f6;
   padding:9px 12px;border-radius:8px;font-size:12.5px;line-height:1.6;
   white-space:pre-line;display:none;box-shadow:0 6px 20px rgba(0,0,0,.18);pointer-events:none}
 .foot{color:var(--muted);font-size:12px;text-align:center;margin-top:22px}
+header{align-items:center;background:#132239;color:white;padding:14px 20px;border-radius:12px}
+header h1{display:flex;align-items:center;gap:10px} header img{object-fit:cover;object-position:23% 35%;border-radius:6px} header small{font:600 13px "Segoe UI",sans-serif;background:#263e60;color:#bfdbff;padding:3px 7px;border-radius:5px}
+header .sub{color:#c5d5ec;padding:0}
+#btnLoad{background:var(--accent);color:white;border-color:transparent}
+#btnLoad:hover{background:#164cc1}
+button:focus-visible,.chip:focus-visible{outline:3px solid #91b5fb;outline-offset:2px}
+th{background:#f0f4fa;padding:8px}
+tbody tr:nth-child(even){background:#f7faff}
+.card{overflow:auto;flex-shrink:0}
+@media(max-width:560px){header{flex-wrap:wrap;gap:8px}h1{font-size:17px}#btnLoad{width:100%}}
 </style>
 </head>
 <body>
 <div class="app">
   <header>
-    <h1>AS 批量渲染</h1>
-    <div class="sub">Animation Sequence → MP4 · UE 4.26</div>
-    <button id="btnLoad">读取选中 AS</button>
+    <h1><img src="/utv.jpeg" alt="" width="40" height="40">UE4toVideo <small>UTV · v5.1</small></h1>
+    <div class="sub">Animation Sequence / Montage → MP4 · UE4</div>
+    <button id="btnLoad">读取选中 AS / AM</button>
   </header>
 
   <section class="card">
-    <h2>任务<span class="hint" id="taskHint">先在 Content Browser 里 Ctrl 多选 AS，再点右上角读取</span></h2>
+    <h2>任务<span class="hint" id="taskHint">先在内容浏览器多选 AS / AM，再点右上角读取</span></h2>
     <table>
-      <thead><tr><th style="width:36px">#</th><th>AS 名称</th><th style="width:80px">时长</th>
+      <thead><tr><th style="width:36px">#</th><th>动画名称</th><th style="width:80px">时长</th>
         <th style="width:64px">帧数</th><th style="width:150px">Mesh</th><th style="width:88px">状态</th></tr></thead>
       <tbody id="taskBody"><tr><td colspan="6" class="empty">还没有读取任务</td></tr></tbody>
     </table>
@@ -296,7 +306,7 @@ async function loadSelection(silent){
     const r = await fetch("/api/selection");
     const d = await r.json();
     if(!d.ok){
-      $("taskHint").textContent = silent ? "先在 Content Browser 里 Ctrl 多选 AS，再点右上角读取" : "读取失败";
+      $("taskHint").textContent = silent ? "先在内容浏览器多选 AS / AM，再点右上角读取" : "读取失败";
       $("taskBody").innerHTML = `<tr><td colspan="6" class="empty">${escapeHtml(d.error)}</td></tr>`;
       return;
     }
@@ -306,10 +316,10 @@ async function loadSelection(silent){
     const ready = tasks.filter(t => t.status === "ready" && t.mesh).length;
     $("taskHint").textContent = `共 ${tasks.length} 个，可渲染 ${ready} 个`;
   }catch(err){
-    $("taskHint").textContent = silent ? "先在 Content Browser 里 Ctrl 多选 AS，再点右上角读取" : ("读取失败：" + err);
+    $("taskHint").textContent = silent ? "先在内容浏览器多选 AS / AM，再点右上角读取" : ("读取失败：" + err);
   }finally{
     $("btnLoad").disabled = false;
-    $("btnLoad").textContent = "读取选中 AS";
+    $("btnLoad").textContent = "读取选中 AS / AM";
   }
 }
 function escapeHtml(s){
@@ -368,9 +378,9 @@ async function pickDir(){
 
 async function startRender(){
   const ready = tasks.filter(t => t.status === "ready" && t.mesh);
-  if(!tasks.length){ setStatus("先点右上角「读取选中 AS」", "err"); return; }
+  if(!tasks.length){ setStatus("先点右上角「读取选中 AS / AM」", "err"); return; }
   if(!ready.length){ setStatus("选中的动画都缺 Mesh，无法渲染", "err"); return; }
-  if(!currentJob){ setStatus("先点右上角「读取选中 AS」", "err"); return; }
+  if(!currentJob){ setStatus("先点右上角「读取选中 AS / AM」", "err"); return; }
   const [w, h] = $("size").value.split("x").map(Number);
   const payload = {
     job: currentJob,

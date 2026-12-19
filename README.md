@@ -1,15 +1,15 @@
-# UE4AStoVideo · V0.5.0
+# UE4toVideo（UTV） · v5.1
 
 把 UE 的 **Animation Sequence（AS）** 与 **Anim Montage（AM）** 批量导出成 MP4（带通知层粒子特效，可选混入通知层音效；支持重复次数与每段黑屏补齐到 0.5s 刻度），用于 Reaper 里做音效设计与时间轴对齐。
-单文件绿色版：双击 `UE4AStoVideo.exe` 即用，原生窗口，不弹浏览器。
+单文件绿色版：双击 `UE4toVideo.exe` 即用，原生窗口，不弹浏览器。
 
 ## 下载使用（不需要懂代码）
 
 **[➜ 下载最新版](https://github.com/1192847475-rgb/UE4AStoVideo/releases/latest)**
 
-下载 `UE4AStoVideo_V0.5.0_win64.zip`，解压到任意目录，双击 `UE4AStoVideo.exe`。
+取得 v5.1 本地包或已发布版本的 zip 后，解压到任意目录，双击 `UE4toVideo.exe`。
 首次启动点右上角 **「自动检测 UE」**——它会读取正在运行的编辑器进程，把引擎、工程、ffmpeg 路径一次填好；
-读不到再按提示手动补（见「首次使用」）。**装了旧版的不用重新下载**，点标题旁的伊蕾娜即可应用内更新。
+读不到再按提示手动补（见「首次使用」）。发布新版本后，点标题栏的「检查更新」即可升级。
 
 > 下面这些内容只对**改代码的人**有用；只想用工具的话，下载上面那个 zip 就够了。
 > 本仓库是**开发库**，不含 exe（11 MB 二进制不进 git），clone 下来只有源码。
@@ -17,8 +17,8 @@
 | | |
 |---|---|
 | **开发者** | CYEK |
-| **当前版本** | V0.5.0 |
-| **适配引擎** | UE 4.26 / 4.27（4.26.2 实测；5.x 不支持） |
+| **当前版本** | v5.1 |
+| **适配引擎** | UE 4.26 / 4.27，4.20–4.25 实验适配（详见下方说明） |
 | **输出规格** | 1280×720 或 1920×1080 / 24、30（默认）或 60 FPS / H.264 / yuv420p / CRF 18 / 可选 AAC 48k 立体声音轨（通知层音效）/ 重复 1~5 次 + 每段黑屏补齐到 0.5s 刻度 |
 | **渲染路线** | SceneCapture2D 逐帧确定性渲染 + FFmpeg 编码（不依赖 MRV/MRQ，不创建关卡资产） |
 
@@ -35,12 +35,20 @@
 | **V0.4.0** | **2026-12-10** | **更名 UE4AStoVideo、自定义应用图标、标题旁一键检查更新（伊蕾娜动画）、演示里加翻书 GIF、发布到 GitHub Releases（源码库与使用版正式分离）** |
 | **V0.4.1** | **2026-12-11** | **应用内自动更新（下载进度 + 自动重启 + 清理旧版）、自动检测 UE、更新公告加封面图、界面底部项目主页链接、修复「读取选中 AS」误报编辑器未打开** |
 | **V0.5.0** | **2026-12-17** | **通知层渲染（重大更新）：AS / AM 预览里通知触发的粒子特效与音效随成片一起输出；粒子按动画时间轴校准；Wwise 声音通知解析并混入 AAC 音轨；任务列表新增「重复」列（1~5 次）与每段黑屏补齐到 0.5s 刻度（24/30/60 自适应）** |
+| **v5.1** | **2026-12-19** | **双栏渲染工作区、机位俯视图、骨架查询缓存、旧版 Python 和本地桥接适配** |
+
+## UE4 版本与连接方式
+
+- 4.26 / 4.27 沿用原有远程执行流程。启用 Python Editor Script Plugin、Editor Scripting Utilities 并重启编辑器，在项目设置中启用 Python Remote Execution。
+- 4.20–4.25 为实验适配。不同发行版和定制引擎暴露的接口不同，需具备选中项读取、Slate 逐帧回调、场景捕获和渲染目标导出接口。建议先用一条短动画核对画面、时长、粒子与声音。UE5 暂未适配。
+- 如果编辑器没有远程执行功能，可在 UE 的“文件 → 执行 Python 脚本”中选择本工具的 `src/adapters/ue426/local_bridge.py`。看到 `Local bridge ON` 后，回到本工具自动检测 UE，再读取动画。再次运行该文件关闭桥接，退出编辑器后也会失效。只在可信的本地目录中启用，不要同时启动多个同名工程。
+- 本地桥接通过工具自身的 `runtime/bridge` 交换任务，只处理读取与渲染两种请求。桥接不能补齐引擎缺失的接口，具体缺项见渲染日志。通知音效仍需工程提供对应的 Wwise 通知和音频素材。
 
 ## 主要功能
 
 ### 1. 批量导出
 
-- 在 UE 的 Content Browser 里多选 AS 或 AM → 点「读取选中 AS / AM」→ 勾选要导的行 → 「开始渲染」。
+- 在 UE 的 Content Browser 里多选 AS 或 AM → 点「读取选中 AS / AM」→ 核对就绪的动画与 Mesh → 「开始渲染」。
 - **支持 Anim Montage（AM）**：蒙太奇和 AS 一样读取、预览、试渲染、批量出片；时长按蒙太奇本身读，Mesh 自动匹配或点 Mesh 列手选（名字里没有角色名时按骨架候选列表挑）。
 - 边渲边出片：一个任务渲完立刻编码成 mp4，不用等整批结束。
 - 进度条与状态行显示 `第 2/6 个 · 导出帧 · 48/120 帧 · 已出片 1 个 · 总进度 37%`。
@@ -52,7 +60,7 @@
 - **粒子时间校准**：引擎粒子按墙钟时间推进，而渲染是逐帧步进动画时间；渲染器按实测每帧墙钟耗时给粒子组件设 `custom_time_dilation`，60fps 出片时粒子不再一闪而过，时长与预览一致。
 - **音效**：渲染器把动画里的 `REDSoundAnimNotify`（`PlayEvent` / `PlayEvent3P` 等 Wwise 事件名）连同触发时间写进帧目录的 `notify_sfx.json`；出片时解析本机 Wwise 工程的 `Events` 与 `Actor-Mixer Hierarchy` XML，把事件引用到的 `Originals` 原始 WAV 按触发时间叠成与视频等长的音轨，再用 AAC 封进 MP4（`ad-delay` 对齐到毫秒级）。
 - 音效走 `config/settings.local.json` 的 `audio` 段配置（见下方「配置」）。没配 `wwise_project_dir` 或目录不存在时自动只出无声视频，**不会让出片失败**；缺失/忽略的事件会在日志里汇总（Voice 动作通知、Stop 类事件、找不到的事件名）。
-- 每次出片结束都会清场：通知触发的附着粒子随角色 Actor 销毁，非附着发射器（挂在 WorldSettings 下的 PSC）在每轮开始与结束时一并清掉。
+- 每次出片结束都会清场：通知触发的附着粒子随角色 Actor 销毁，非附着发射器（挂在 WorldSettings 下的 PSC）在清理时保留渲染开始前已经存在的组件。
 
 ### 3. 重复次数与黑屏补齐（V0.5.0）
 
@@ -68,10 +76,10 @@
 
 - 8 档机位预设（对齐预览 / 原地表演 / 3/4 侧前 / 纯侧面 / 俯视 / 特写 / 广角 …），一键套用。
 - 手动可调：方位角 `az`、仰角 `el`、视野角 `fov`、留白 `margin`、根位移 `raw`、跟随 `follow`、自动拟合开关。
-- 每个参数后面跟一个蓝色 `?`，点开是白底三维演示动画：相机怎么走、取景框怎么变、`r` 半径怎么量，都画出来。
-- **每个预设各有一个 `?`**：只演「对齐预览（默认参数）→ 这一档」的过渡，底部标明「和默认相比只改了哪几项」。
-- **机位模式演示改为手动翻页**：底部「← 上一个」「下一个 →」按顺序切三档（保留位移 / 原地表演 / 跟随视角），逆着来就禁用，不会自己轮播。
-- 主教程（「?」引导）同样是**手动下一步**，跳过与下一步并列。
+- 俯视图显示水平机位，侧视图沿拍摄方向显示高度。3D 场景中，蓝色为相机，橙色为角色。左键拖动旋转，中键或右键拖动平移，滚轮缩放，双击或按 R 复位。观察操作不会改动导出参数。
+- 点击「3D ↗」或标题旁的问号放大观察。参数和预设旁的问号会打开空间与 16:9 镜头对照演示。支持暂停、拖动进度、重播和切换模式。教学模型用来说明机位原理，实际成片会根据资产包围盒和工程朝向自动构图。
+- 「操作演示」包含 9 个步骤，可回看上一步或按 Esc 退出。
+- 自动检测根据实时进程和窗口标题识别工程。路径不可读时，只有同名工程且本机路径仍存在才会沿用原配置。否则显示缺失项，保留原配置。
 
 ### 5. Mesh 选择 + 缩略图预渲染
 
@@ -104,8 +112,8 @@
 - **自动检测 UE**：右上角按钮，读取正在运行的编辑器进程（可执行路径 + 命令行），自动填 `engine_root` / `project_file` / `editor_exe` / `cmd_exe` / ffmpeg。
   不用猜目录层级、不用手动复制路径；多个编辑器同时在跑会列出来让你选。只用本机进程信息，不做跨机器探测。
 - **启动更新公告**：每次启动弹一次，标题按「欢迎使用 / 更新说明」区分，左侧配封面图，逐条列出本版改动，底部可勾「以后不再提示」（勾了永久静音，`notes_seen` 只决定标题）。
-- **界面最下方常驻项目主页链接**：`github.com/…/UE4AStoVideo`，蓝色下划线，点一下打开浏览器。
-- **教程动画**：点标题旁的 ? 走流程演示时，右下角会翻书陪看，演示结束即收掉。
+- **界面最下方常驻项目主页链接**：`github.com/…/UE4AStoVideo`，点击「项目主页」打开浏览器。
+- **教程动画**：点标题旁的「操作演示」 走流程演示时，右下角会翻书陪看，演示结束即收掉。
 - **启动不自动读 AS**：打开工具不碰编辑器，点「读取选中 AS / AM」才去读。
 - 导出前核对：所选 Mesh 与任务清单不一致会拦下并提示，避免「选的和导出的是两个模型」。
 - 统一子进程封装（`src/core/procutil.py`），不弹黑窗。
@@ -120,13 +128,13 @@
 **双击仓库根目录的 `打包发布.bat`** 即可，它依次做两件事：
 
 1. `scripts/build_exe.py`：挑一个带 tkinter 的解释器打包 exe，成功后自动清掉 `build/`、`dist/`；
-2. `scripts/build_release.py`：把运行必需文件抽成使用版，默认输出到 `..\UE4AStoVideo`。
+2. `scripts/build_release.py`：把运行必需文件抽成使用版，默认输出到 `..\UE4toVideo`。
 
 也可以直接用命令行（等价）：
 
 ```bat
 python scripts\build_exe.py       :: 1. 打包 exe（必须用带 tkinter 的解释器）
-python scripts\build_release.py   :: 2. 生成使用库，默认输出到 ..\UE4AStoVideo
+python scripts\build_release.py   :: 2. 生成使用库，默认输出到 ..\UE4toVideo
 ```
 
 - 使用库内容固定清单（共 20 个文件）：exe + 4 个 scripts + 8 个 `src/core` + 2 个 ue426 + 3 个 config + `assets/icon.ico` + `使用说明.md`，
@@ -140,14 +148,14 @@ python scripts\build_release.py   :: 2. 生成使用库，默认输出到 ..\UE4
 | 需要 | 说明 |
 |---|---|
 | Windows 10 / 11 | 依赖 `tasklist` / `taskkill` 管理编辑器进程 |
-| UE 4.26 / 4.27 编辑器 | 工程需开启 **Python Editor Script Plugin**、**Editor Scripting Utilities**，且 `DefaultEngine.ini` 里 `bRemoteExecution=True` |
+| UE4 编辑器 | 需 Python Editor Script Plugin、Editor Scripting Utilities 和远程执行或本地桥接 |
 | FFmpeg + ffprobe | 编码与时长校验，需带 libx264，两者必须同一发行版 |
 | Python 3.11（**必须带 tkinter**）+ 无第三方包 | 只在跑源码版或自己打包时需要；全部标准库，没有 requirements.txt |
 
-仓库里**不含** `UE4AStoVideo.exe`（11 MB 二进制不入库）。拉下来有两种用法：
+仓库里**不含** `UE4toVideo.exe`（二进制不入库）。拉下来有两种用法：
 
-- **有 exe**：把 `UE4AStoVideo.exe` 放到仓库根目录，双击即用（exe 会读同级 `scripts/`、`config/`、`src/`，所以必须和源码放一起，不能单独挪走）。
-- **没 exe**：装好带 tkinter 的 Python，双击 `UE4AStoVideo.bat` 源码启动。
+- **有 exe**：把 `UE4toVideo.exe` 放到仓库根目录，双击即用（exe 会读同级 `scripts/`、`config/`、`src/`，所以必须和源码放一起，不能单独挪走）。
+- **没 exe**：装好带 tkinter 和 Pillow 的 Python，双击 `UE4toVideo.bat` 源码启动。
 
 ## 首次使用（2 步）
 
@@ -161,14 +169,14 @@ python scripts\build_release.py   :: 2. 生成使用库，默认输出到 ..\UE4
 
 1. 打开 UE 编辑器并加载目标工程。
 2. 在 Content Browser 里 Ctrl 多选要导出的 AS。
-3. 双击 `UE4AStoVideo.exe`。
+3. 双击 `UE4toVideo.exe`。
 4. 点「读取选中 AS / AM」→ 需要换模型的点「选择 Mesh」→ 选机位预设 → 「开始渲染」。
 5. mp4 落在输出目录（建议放工程外，界面上可改）。
 
 命令行方式（无 exe 时）：
 
 ```bat
-UE4AStoVideo.bat                  :: 启动窗口（Python 入口）
+UE4toVideo.bat                  :: 启动窗口（Python 入口）
 渲染选中AS.bat                    :: 纯控制台批量跑 run_pipeline.py
 ```
 
@@ -177,7 +185,7 @@ UE4AStoVideo.bat                  :: 启动窗口（Python 入口）
 ```
 打包发布.bat             双击 = 打包 exe + 生成使用库
 发布 Release.bat         双击 = 生成 zip + 建 GitHub Release 并上传（需先登录 GitHub）
-UE4AStoVideo.bat         源码启动窗口（没 exe 时用）
+UE4toVideo.bat         源码启动窗口（没 exe 时用）
 渲染选中AS.bat           纯控制台批量跑
 app/desktop_tk.py        主界面（tkinter 原生窗口）
 app/camera_demo.py       机位原理演示动画
@@ -204,7 +212,7 @@ src/core/detect_env.py   从运行中的进程识别引擎/工程/ffmpeg
 src/core/selfclean.py    升级后按清单差集清理旧版残留
 src/core/gifmeta.py      GIF 帧延时解析（Tk 拿不到）
 src/core/                其余与 UE 无关的通用逻辑（编码、子进程、启动）
-src/adapters/ue426/      UE 4.26 实现；换 UE5 只需替换这一层
+src/adapters/ue426/      UE4 编辑器适配器及可选本地桥接
 config/                  配置（含个人路径的 settings.local.json 不入库）
 docs/                    测试用例与排查手册
 runtime/                 临时帧、缩略图池、日志、下载缓存（整目录不入库）
@@ -217,7 +225,7 @@ runtime/                 临时帧、缩略图池、日志、下载缓存（整�
 几十个版本后仓库会涨到几百 MB，clone 越来越慢。给别人用的软件走 GitHub Releases 的附件：
 
 ```bat
-双击 打包发布.bat        :: 1. 打包 exe + 生成使用库 ..\UE4AStoVideo
+双击 打包发布.bat        :: 1. 打包 exe + 生成使用库 ..\UE4toVideo
 双击 发布 Release.bat    :: 2. 压缩成 zip + 打 tag + 建 Release 并上传
 ```
 
@@ -227,7 +235,7 @@ runtime/                 临时帧、缩略图池、日志、下载缓存（整�
 |---|---|
 | `python scripts/build_exe.py` | 打包 exe |
 | `python scripts/build_release.py` | 生成使用版目录 |
-| `python scripts/publish_release.py` | 只生成 `dist_release\UE4AStoVideo_V0.5.0_win64.zip` |
+| `python scripts/publish_release.py` | 只生成 `dist_release\UE4toVideo_v5.1_win64.zip` |
 | `python scripts/publish_release.py --upload` | 打 tag、建 Release、上传附件（同名附件会先删再传） |
 
 - 版本号只有一处真源：`src/core/version.py` 的 `APP_VERSION`，界面、exe、zip 名、tag、公告全部读它。
@@ -281,7 +289,7 @@ runtime/                 临时帧、缩略图池、日志、下载缓存（整�
 - UE 编辑器必须处于前台才能跑满帧率（后台 tick 会掉到 1/13），渲染时别把编辑器最小化。
 - 个别角色的 Mesh 材质槽为空，渲出来必然是灰模（资产侧问题，非工具问题）。
 - UE 导出的 PNG 是 RGBA8 且 alpha 全 0，编码前必须拍平成 rgb24，否则贴图空白。
-- 4.24 / 4.25 未验证；UE5 的接口有变动，当前不支持。
+- 4.20–4.25 尚未逐版实机验证，支持范围受插件和引擎接口限制。
 - 需要工程开启 **Python Editor Script Plugin** 与 **Editor Scripting Utilities**。
 - 「自动检测 UE」只认本机上正在运行的编辑器；远程机、编辑器没开、便携版安装方式识别不到时，仍需手动填路径。
 - 自动更新要求当前版本 ≥ V0.4.1（更早的版本只会打开下载页）。
@@ -299,3 +307,7 @@ runtime/                 临时帧、缩略图池、日志、下载缓存（整�
 ## 维护约定
 
 调试期间产生的临时脚本、抓图、探针一律放 `runtime/`（已被忽略）或 `scripts/probe_*.py`（已加入忽略规则），**功能验证完即删**，不留在仓库里。
+
+## v5.1 回归测试
+
+外部 Python 3 执行 `python -m unittest discover -s tests -v`。编辑器附带的 Python 2.7 或 3.7 可单独执行 `python tests/test_editor.py`，通过模拟接口验证资产解析、世界清理与桥接，不会改动 UE 工程。实机测试仍需按引擎逐版验证。

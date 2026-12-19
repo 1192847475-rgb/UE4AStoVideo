@@ -146,9 +146,10 @@ def run_pass(cmd, timeout, label):
     r = procutil.run(script_cmd(REMOTE, ["--file", ENTRY.replace("\\", "/")]),
                        capture_output=True, env=env)
     out = (r.stdout or b"").decode("utf-8", "replace")
-    if "成功: True" not in out and "成功: True" not in (r.stdout or b"").decode("mbcs", "replace"):
+    if r.returncode or "成功: True" not in out:
         print("!! 注入失败：")
         print(out[-1200:])
+        print((r.stderr or b"").decode("utf-8", "replace")[-500:])
         return None
     if label:
         print("  [%s] 已注入，渲染中..." % label)

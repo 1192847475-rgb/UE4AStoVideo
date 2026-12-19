@@ -55,9 +55,9 @@ def _run_ps(script, timeout=20):
         [_powershell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
          "-EncodedCommand", enc],
         capture_output=True, timeout=timeout)
-    out = (r.stdout or b"").decode("utf-8", "replace").strip()
-    if not out:
-        err = (r.stderr or b"").decode("utf-8", "replace").strip()
+    out = (r.stdout or b"").decode("utf-8-sig", "replace").strip()
+    if r.returncode or not out:
+        err = (r.stderr or b"").decode("utf-8-sig", "replace").strip()
         raise RuntimeError(err[:300] or "PowerShell 没有返回内容")
     return out
 
@@ -113,7 +113,7 @@ def project_from_cmdline(cmdline):
     if not cmdline:
         return ""
     for arg in reversed(_split_args(cmdline)):
-        a = arg.strip().strip('"')
+        a = re.sub(r"^-?project=", "", arg.strip(), flags=re.I).strip('"')
         if a.lower().endswith(".uproject") and _DRIVE_RE.match(a):
             # 启动参数里常见双反斜杠（C:\Proj\\Game\\X.uproject），normpath 归一
             return os.path.normpath(a).replace("/", "\\")
@@ -137,6 +137,8 @@ def engine_version(root):
     if not root:
         return ""
     p = os.path.join(root, "Engine", "Build", "Build.version")
+    if not os.path.isfile(p):
+        p = os.path.join(root, "Build", "Build.version")
     try:
         with open(p, encoding="utf-8") as fh:
             d = json.load(fh)
@@ -148,40 +150,65 @@ def engine_version(root):
     return ""
 
 
+def version_label(version):
+    match = re.match(r"^(\d+)\.(\d+)(?:\.\d+)?", version or "")
+    if not match:
+        return "UE4   ·   版本待检测"
+    major, minor = map(int, match.groups())
+    status = "未适配"
+    if major == 4 and minor in (26, 27):
+        status = "已配置"
+    elif major == 4 and 20 <= minor <= 25:
+        status = "实验适配"
+    return "UE %s   ·   %s" % (match.group(), status)
+
+
 def _wanted(name):
     return bool(name) and name.lower() in {n.lower() for n in EDITOR_NAMES}
 
 
-def list_editors():
-    """正在运行的 UE 编辑器列表，按进程号升序。
-
-    每条：pid / name / engine_root / editor_exe / cmd_exe / project / project_name / version
-    查不到返回空列表（没开编辑器是正常情况，不抛异常）。
-    """
+def _process_rows():
+    # 即便 CIM 隐藏了管理员进程的路径，Get-Process 通常仍能读取窗口标题。
+    names = ",".join("'%s'" % os.path.splitext(n)[0] for n in EDITOR_NAMES)
     filt = " OR ".join("Name='%s'" % n for n in EDITOR_NAMES)
-    script = (
-        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\r\n"
-        "$ErrorActionPreference='SilentlyContinue'\r\n"
-        "$p=@(Get-CimInstance Win32_Process -Filter \"%s\" | "
-        "Select-Object ProcessId,Name,ExecutablePath,CommandLine)\r\n"
-        "if ($p.Count -eq 0) { Write-Output '[]' }\r\n"
-        "else { ConvertTo-Json -InputObject $p -Compress -Depth 4 }\r\n" % filt
-    )
-    try:
-        rows = _json_list(_run_ps(script))
-    except Exception:
-        return []
+    script = """
+[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
+$ErrorActionPreference='Stop'
+$rows=@{}
+try {
+    Get-CimInstance Win32_Process -Filter "%s" | ForEach-Object {
+        $rows[[int]$_.ProcessId]=@{ProcessId=$_.ProcessId;Name=$_.Name;ExecutablePath=$_.ExecutablePath;CommandLine=$_.CommandLine}
+    }
+} catch { }
+Get-Process -Name %s -ErrorAction SilentlyContinue | ForEach-Object {
+    $idNumber=$_.Id
+    if (!$rows.ContainsKey($idNumber)) {
+        $rows[$idNumber]=@{ProcessId=$idNumber;Name=$_.ProcessName+'.exe'}
+    }
+    try { $rows[$idNumber].Title=$_.MainWindowTitle } catch { }
+    try { if (!$rows[$idNumber].ExecutablePath) { $rows[$idNumber].ExecutablePath=$_.Path } } catch { }
+}
+ConvertTo-Json -InputObject @($rows.Values) -Compress -Depth 4
+""" % (filt, names)
+    return _json_list(_run_ps(script))
 
+
+def list_editors():
+    """只返回实时进程。路径缺失与没有进程是两种不同状态。"""
+    rows = _process_rows()
     out = []
     for row in rows:
         name = (row.get("Name") or "").strip()
         if not _wanted(name):
             continue
         exe = (row.get("ExecutablePath") or "").strip()
-        if not exe and not (row.get("CommandLine") or ""):
-            continue                      # 权限不足、拿不到任何信息的进程直接跳过
         root = engine_root_from_exe(exe)
         proj = project_from_cmdline(row.get("CommandLine") or "")
+        title = (row.get("Title") or "").strip()
+        match = re.match(r"^(.+?)\s+[-–—]\s+(?:虚幻编辑器|Unreal Editor|Unreal Engine|UE4)", title, re.I)
+        project_name = os.path.splitext(os.path.basename(proj))[0] if proj else ""
+        if not project_name and match:
+            project_name = match.group(1).strip(" *")
         out.append({
             "pid": row.get("ProcessId"),
             "name": name,
@@ -189,12 +216,35 @@ def list_editors():
             "engine_root": root,
             "cmd_exe": _cmd_exe(root, name),
             "project": proj,
-            "project_name": os.path.splitext(os.path.basename(proj))[0] if proj else "",
+            "project_name": project_name,
             "version": engine_version(root),
         })
     # 有工程路径的排前面（那是真正加载了工程的编辑器，比纯启动器进程有用）
     out.sort(key=lambda x: (not x["project"], x["pid"] or 0))
     return out
+
+
+def resolve_editor(info, saved):
+    """仅在工程名吻合、路径仍存在时沿用配置。绝不根据历史配置虚构进程。"""
+    item = dict(info)
+    name = item.get("project_name") or ""
+    known = saved.get("project_file") or ""
+    same = name and name.casefold() == os.path.splitext(os.path.basename(known))[0].casefold()
+    if item.get("project"):
+        same = os.path.normcase(item["project"]) == os.path.normcase(known)
+    reused = []
+    if same and not item.get("project") and os.path.isfile(known):
+        item["project"] = known
+        reused.append("工程")
+    root = saved.get("engine_root") or ""
+    if same and not item.get("engine_root") and os.path.isdir(root):
+        exe = saved.get("editor_exe") or os.path.join(root, "Engine", "Binaries", "Win64", item["name"])
+        if os.path.isfile(exe) and os.path.basename(exe).casefold() == item["name"].casefold():
+            item.update(engine_root=root, editor_exe=exe, cmd_exe=_cmd_exe(root, item["name"]),
+                        version=engine_version(root) or saved.get("engine_version", "").split("-")[0])
+            reused.append("引擎")
+    item["reused"] = reused
+    return item
 
 
 def list_engines():

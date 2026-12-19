@@ -28,7 +28,7 @@ SYNCHRONIZE = 0x00100000
 
 # 包里这两个文件属于「发布者本机状态」，永远不许覆盖用户自己的
 SKIP_RELS = ("config/settings.local.json", ".release.json")
-EXE_NAME = "UE4AStoVideo.exe"
+EXE_NAME = "UE4toVideo.exe"
 
 
 def human(n):
@@ -46,7 +46,7 @@ def human(n):
     return "%.1f GB" % n
 
 
-def download(url, dst, on_progress=None, timeout=30.0, ua="UE4AStoVideo-updater"):
+def download(url, dst, on_progress=None, timeout=30.0, ua="UE4toVideo-updater"):
     """流式下载到 dst（先写 .part，成功后再改名，断点残留不会当成完整包）。
 
     on_progress(done, total)：total 拿不到时为 0。
@@ -153,7 +153,7 @@ def apply_update(zip_path, root, pid, timeout=180.0):
         base = tmp
         tops = [n for n in os.listdir(tmp) if not n.startswith(".")]
         if len(tops) == 1 and os.path.isdir(os.path.join(tmp, tops[0])):
-            base = os.path.join(tmp, tops[0])      # 包里带了一层 UE4AStoVideo/
+            base = os.path.join(tmp, tops[0])      # 包里带了一层 UE4toVideo/
         copied = 0
         failed = []
         for dirpath, _dirs, files in os.walk(base):
@@ -198,9 +198,9 @@ def spawn_apply(zip_path, root, log_cb=None):
     pid = os.getpid()
     root = os.path.abspath(root)
     if getattr(sys, "frozen", False):
-        tmpdir = os.path.join(tempfile.gettempdir(), "UE4AStoVideo_update")
+        tmpdir = os.path.join(tempfile.gettempdir(), "UE4toVideo_update")
         os.makedirs(tmpdir, exist_ok=True)
-        exe = os.path.join(tmpdir, "UE4AStoVideo_updater.exe")
+        exe = os.path.join(tmpdir, "UE4toVideo_updater.exe")
         shutil.copyfile(sys.executable, exe)
         cmd = [exe, "--apply-update", zip_path, root, str(pid)]
     else:

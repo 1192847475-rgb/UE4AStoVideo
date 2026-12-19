@@ -6,8 +6,8 @@
 既不会被误改源码，也不会把内部实现暴露给使用的人。
 
 用法：
-    python scripts/build_release.py                    # 输出到 ../UE4AStoVideo
-    python scripts/build_release.py --dst H:/Tools/UE4AStoVideo
+    python scripts/build_release.py                    # 输出到 ../UE4toVideo
+    python scripts/build_release.py --dst H:/Tools/UE4toVideo
     python scripts/build_release.py --no-exe           # 只铺文件，exe 另外拷
 
 安全约定：输出目录里写一个 .release.json 当「这是生成目录」的标记。
@@ -45,7 +45,7 @@ def read_version():
 VERSION = read_version()
 MARKER = ".release.json"
 MANIFEST = "manifest.json"      # 随包清单，新版启动时用它做差集清理
-EXE = "UE4AStoVideo.exe"
+EXE = "UE4toVideo.exe"
 GUIDE = "使用说明.md"
 
 # 运行期真正会用到的文件：多一个不铺，少一个就跑不起来
@@ -63,30 +63,39 @@ FILES = (
     "src/core/clip_layout.py",        # 重复次数 + 每段末尾黑屏补到 0.5s 刻度
     "src/core/procutil.py",           # 隐藏子进程黑窗
     "src/adapters/ue426/render_jobs.py",  # 编辑器内逐帧渲染
+    "src/adapters/ue426/local_bridge.py",  # 旧引擎手动桥接
     "src/adapters/ue426/cbx.py",      # 编辑器内读取选中 AS
     "config/settings.json",           # 默认值模板
     "config/settings.local.example.json",  # 首次使用自动复制的模板
     "config/camera_presets.json",     # 机位预设（用户可改）
+    "assets/utv.jpeg",                # UTV 标题栏原图
     "assets/icon.ico",                # 窗口图标（exe 内也有一份，这里是方便替换）
 )
 
-GUIDE_TEXT = """# UE4AStoVideo {version}
+GUIDE_TEXT = """# UE4toVideo {version}
 
-UE4 Animation Sequence / Montage → MP4 批量导出　开发者：CYEK　适配引擎：UE 4.26 / 4.27
+UE4 Animation Sequence / Montage → MP4 批量导出　开发者：CYEK　适配引擎：UE 4.26 / 4.27，4.20–4.25 实验适配
 
 这是**使用版**目录，只包含运行所需的文件。双击 `{exe}` 即可启动。
 
 ## 首次使用（3 步）
 
 1. **先打开 UE 编辑器并加载工程**（引擎和工程路径从它的进程里读，不用手填）。
-2. 双击 `{exe}` 启动，点任务列表上方红字右边的「**自动检测 UE**」。
-   检测到多个编辑器时会让你选一个；填好后红字变绿，关掉工具再打开就是满配置。
+2. 双击 `{exe}` 启动，点渲染队列右上角的「**自动检测 UE**」。
+   检测到多个编辑器时请选择当前工程。路径会保存在本机。
 3. 在 UE 里 Ctrl 多选 Animation Sequence 或 Anim Montage → 点「读取选中 AS / AM」。
 
 > 如果检测不到（编辑器是以管理员权限启动、或进程信息被安全软件挡住），
 > 也可以手动填 `config/settings.local.json` 里的 4 个路径：
 > `ue.engine_root`（含 `Engine/Binaries` 的那一层）、`ue.project_file`、
 > `ffmpeg.ffmpeg_exe`、`ffmpeg.ffprobe_exe`。
+
+## UE4 版本与连接方式
+
+- 4.26 / 4.27 沿用原有远程执行流程。启用 Python Editor Script Plugin、Editor Scripting Utilities 并重启编辑器，在项目设置中启用 Python Remote Execution。
+- 4.20–4.25 为实验适配。不同发行版和定制引擎暴露的接口不同，需具备选中项读取、Slate 逐帧回调、场景捕获和渲染目标导出接口。建议先用一条短动画核对画面、时长、粒子与声音。UE5 暂未适配。
+- 如果编辑器没有远程执行功能，可在 UE 的“文件 → 执行 Python 脚本”中选择本工具的 `src/adapters/ue426/local_bridge.py`。看到 `Local bridge ON` 后，回到本工具自动检测 UE，再读取动画。再次运行该文件关闭桥接，退出编辑器后也会失效。只在可信的本地目录中启用，不要同时启动多个同名工程。
+- 本地桥接通过工具自身的 `runtime/bridge` 交换任务，只处理读取与渲染两种请求。桥接不能补齐引擎缺失的接口，具体缺项见渲染日志。通知音效仍需工程提供对应的 Wwise 通知和音频素材。
 
 ## 日常使用
 
@@ -116,14 +125,7 @@ UE4 Animation Sequence / Montage → MP4 批量导出　开发者：CYEK　适�
 
 ## 检查更新
 
-标题右边的伊蕾娜**点一下就是检查更新**：
-
-- 有新版本 → 弹「检查到新版本 Vx.y.z（当前 Vx.y.y），是否前往下载？」，
-  选「是」会打开 GitHub 的下载页；
-- 已是最新 → 直接告诉你「当前版本已是最新版本」；
-- 查不到（断网、仓库不公开）→ 说明原因，不影响正常使用。
-
-检查只做「比对版本号」，不会自动下载或替换程序。当前版本号也写在窗口标题下方。
+点击标题栏「检查更新」可查询新版本。确认更新后，程序会下载、校验并重启，保留本机配置。渲染期间请等本批任务结束后再更新。
 
 ## 目录说明
 
@@ -194,7 +196,7 @@ def prepare_dst(dst):
 
 def main(argv):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dst", default=os.path.join(os.path.dirname(ROOT), "UE4AStoVideo"))
+    ap.add_argument("--dst", default=os.path.join(os.path.dirname(ROOT), "UE4toVideo"))
     ap.add_argument("--no-exe", action="store_true", help="不拷 exe（只铺运行文件）")
     a = ap.parse_args(argv)
 
@@ -243,7 +245,7 @@ def main(argv):
         json.dump(manifest, fh, ensure_ascii=False, indent=2)
     # 随包发布的清单：新版启动时靠它和上次清单做差集，清掉上一版多出来的文件
     with open(os.path.join(dst, MANIFEST), "w", encoding="utf-8") as fh:
-        json.dump(manifest, fh, ensure_ascii=False, indent=2)
+        json.dump({k: v for k, v in manifest.items() if k != "from"}, fh, ensure_ascii=False, indent=2)
 
     print("使用版已生成: %s" % dst)
     print("  版本 %s，%d 个文件，%.1f MB" % (VERSION, len(copied), total / 1048576.0))

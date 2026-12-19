@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title UE4AStoVideo
+title UE4toVideo
 echo ============================================
 echo  AS 批量渲染
 echo  浏览器会自动打开界面，关掉本窗口即停止服务

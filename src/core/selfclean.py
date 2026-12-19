@@ -22,7 +22,7 @@ import sys
 MANIFEST = "manifest.json"
 STATE = ".release.json"
 
-# 早期版本用过的程序名：现在只保留 UE4AStoVideo.exe
+# 早期版本用过的程序名：现在只保留 UE4toVideo.exe
 KNOWN_OLD_EXES = ("AS渲染工具.exe", "ASBatchExporter.exe", "ASBatchExporter_old.exe")
 
 # 无论如何都不删的东西（配置、用户数据）

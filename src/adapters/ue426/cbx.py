@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """Content Browser 选中 AS -> 任务清单（不渲染、不改任何资产）
 
-在 UE4.26 编辑器内运行（由工具自动调用，一般不用手跑）：
+在 UE4 编辑器内运行（由工具自动调用，一般不用手跑）：
     py <工具目录>/src/adapters/ue426/cbx.py
 
-产出（工具目录可换，路径由调用方注入）：
+产出（工具目录可换，根据本脚本位置定位）：
     <工具目录>/runtime/jobs/selection_<时间戳>.json
     <工具目录>/runtime/jobs/latest.json
 
@@ -14,6 +14,8 @@
 2. 打印全部用 ASCII，避免 UE 日志把中文吃成 ????（实测过）。
 3. 每一步 try/except，单个资产解析失败不影响整体。
 """
+from __future__ import division, unicode_literals
+from io import open
 import json
 import os
 import re
@@ -22,25 +24,13 @@ import time
 import unreal
 
 def jobs_dir():
-    """任务清单输出目录（工具根/runtime/jobs）
-
-    在编辑器里是 exec 执行，脚本拿不到自己的 __file__，所以由调用方
-    （scripts/ue_remote.py）先把绝对路径塞进 builtins.ASBX_JOBS_DIR。
-    直接用 `py` 命令跑本文件时，才回退到按自身位置往上四层推算。
-    """
-    try:
-        import builtins
-        injected = getattr(builtins, "ASBX_JOBS_DIR", "")
-        if injected:
-            return injected.replace("/", os.sep)
-    except Exception:
-        pass
+    """优先使用本轮脚本的路径，避免沿用另一个安装目录的任务。"""
     here = globals().get("__file__") or ""
     if here and os.path.isfile(here):
         root = os.path.dirname(os.path.dirname(os.path.dirname(
             os.path.dirname(os.path.abspath(here)))))
         return os.path.join(root, "runtime", "jobs")
-    return os.path.join(os.getcwd(), "runtime", "jobs")
+    raise RuntimeError("Cannot locate cbx.py. Run this script as a file.")
 
 
 JOBS_DIR = jobs_dir()
@@ -118,7 +108,17 @@ def preview_mesh_of(skeleton):
     return normalize_path(raw), raw
 
 
+_MESH_CACHE = {}
+
+
 def meshes_for_skeleton(skeleton_path):
+    # 一批 AS / AM 常共用骨架，只遍历一次引用关系。
+    if skeleton_path not in _MESH_CACHE:
+        _MESH_CACHE[skeleton_path] = _query_meshes(skeleton_path)
+    return _MESH_CACHE[skeleton_path]
+
+
+def _query_meshes(skeleton_path):
     """骨架 -> 同骨架的 SkeletalMesh 候选（走资产注册表，不逐个加载）
     4.26 的 get_referencers 必须带 AssetRegistryDependencyOptions，否则直接报参数缺失。"""
     if not skeleton_path:
@@ -284,7 +284,7 @@ def guess_mesh(as_name, candidates, as_path=""):
         # 材质多的优先 -> 名字精确的优先 -> 版本对得上的优先 -> 路径短的优先
         return (-(mc if mc >= 0 else -1), -exact, -ver, len(path))
 
-    best = sorted(group, key=rank)[0]
+    best = min(group, key=rank)
     return best, "%d of %d candidates, %d materials" % (
         len(group), len(candidates), material_count(best))
 
@@ -320,6 +320,13 @@ def describe(asset, index):
     if length is None:
         # AnimMontage 的时长接口（C++ GetPlayLength），老属性名取不到时兜底
         length = safe(lambda: float(asset.get_play_length()), None)
+    if length is None:
+        for lib in ("AnimationLibrary", "AnimationBlueprintLibrary"):
+            getter = getattr(getattr(unreal, lib, None), "get_sequence_length", None)
+            if callable(getter):
+                length = safe(lambda: float(getter(asset)))
+                if length is not None:
+                    break
     if length is not None:
         item["duration_sec"] = round(length, 4)
         item["frames_at_60"] = max(1, int(round(length * FPS)))
@@ -370,12 +377,21 @@ def describe(asset, index):
     return item
 
 
-def main():
-    if not hasattr(unreal, "EditorUtilityLibrary"):
-        warn("EditorUtilityLibrary missing -> cannot read Content Browser selection")
-        return {"ok": False, "error": "EditorUtilityLibrary missing"}
+def selected_assets():
+    lib = getattr(unreal, "EditorUtilityLibrary", None)
+    getter = getattr(lib, "get_selected_assets", None)
+    if callable(getter):
+        return getter() or []
+    data = getattr(lib, "get_selected_asset_data", None)
+    if callable(data):
+        return [item.get_asset() for item in (data() or [])]
+    raise RuntimeError("EditorUtilityLibrary missing: enable Editor Scripting Utilities")
 
-    selected = safe(lambda: unreal.EditorUtilityLibrary.get_selected_assets(), []) or []
+
+def main():
+    _MESH_CACHE.clear()
+    _MAT_CACHE.clear()
+    selected = selected_assets()
     log("selection count = %d" % len(selected))
 
     tasks = []
@@ -399,10 +415,10 @@ def main():
         os.makedirs(JOBS_DIR)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     out = os.path.join(JOBS_DIR, "selection_%s.json" % stamp)
-    with open(out, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, indent=2)
-    with open(os.path.join(JOBS_DIR, "latest.json"), "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, indent=2)
+    data = json.dumps(payload, ensure_ascii=False, indent=2)
+    for path in (out, os.path.join(JOBS_DIR, "latest.json")):
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(data if isinstance(data, type("")) else data.decode("utf-8"))
 
     for t in tasks:
         log("%02d | %-45s | %-12s | %.3fs | mesh=%s"
