@@ -143,56 +143,78 @@ def _launch(root):
     return False
 
 
+def _install_files(base, root, backup):
+    """先替换程序，最后提交清单。任一文件失败时，按相反顺序还原已替换的文件。"""
+    files = []
+    for folder, _, names in os.walk(base):
+        for name in names:
+            rel = os.path.relpath(os.path.join(folder, name), base).replace("\\", "/")
+            if rel.lower() not in SKIP_RELS:
+                files.append(rel)
+    if "manifest.json" not in files or EXE_NAME not in files:
+        raise ValueError("安装包缺少主程序或文件清单")
+    files.sort(key=lambda p: (p == "manifest.json", not p.lower().endswith(".exe"), p))
+    root_path = os.path.realpath(root)
+    applied = []
+    try:
+        for rel in files:
+            src = os.path.join(base, rel)
+            dst = os.path.join(root, rel)
+            if os.path.commonpath([root_path, os.path.realpath(dst)]) != root_path:
+                raise ValueError("文件超出安装目录 " + rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            old = None
+            if os.path.isfile(dst):
+                old = os.path.join(backup, rel)
+                os.makedirs(os.path.dirname(old), exist_ok=True)
+                shutil.copy2(dst, old)
+            for attempt in range(121):
+                try:
+                    os.replace(src, dst)
+                    break
+                except PermissionError:
+                    if attempt == 120:
+                        raise
+                    time.sleep(0.25)
+            applied.append((dst, old))
+    except Exception:
+        for dst, old in reversed(applied):
+            try:
+                if old:
+                    os.replace(old, dst)
+                else:
+                    os.remove(dst)
+            except OSError as exc:
+                _log(root, "rollback: 还原失败 %s %s" % (dst, exc))
+                if old and os.path.isfile(old):
+                    # 不让清理临时目录时把未能还原的唯一备份也删掉。
+                    rescue = tempfile.mkdtemp(dir=root, prefix=".utv-recovery-")
+                    os.replace(old, os.path.join(rescue, os.path.basename(old)))
+                    _log(root, "rollback: 已保留原文件 %s" % rescue)
+        raise
+    return len(applied)
+
+
 def apply_update(zip_path, root, pid, timeout=180.0):
     """等旧进程退出 → 解压覆盖 → 拉起新版。返回退出码（0 成功）。"""
     root = os.path.abspath(root)
     if not wait_pid(pid, timeout):
         _log(root, "apply: 旧进程 %s 还没退出，放弃替换" % pid)
         return 3
-    tmp = tempfile.mkdtemp(prefix="asbx_upd_")
     try:
-        with zipfile.ZipFile(zip_path) as zf:
-            zf.extractall(tmp)
-        base = tmp
-        tops = [n for n in os.listdir(tmp) if not n.startswith(".")]
-        if len(tops) == 1 and os.path.isdir(os.path.join(tmp, tops[0])):
-            base = os.path.join(tmp, tops[0])      # 包里带了一层 UE4toVideo/
-        copied = 0
-        failed = []
-        for dirpath, _dirs, files in os.walk(base):
-            for name in files:
-                src = os.path.join(dirpath, name)
-                rel = os.path.relpath(src, base).replace("\\", "/")
-                if rel.lower() in SKIP_RELS:
-                    continue
-                dst = os.path.join(root, rel.replace("/", os.sep))
-                try:
-                    os.makedirs(os.path.dirname(dst), exist_ok=True)
-                    # 刚退出的 exe 可能还被系统握着一小会儿，重试几次
-                    for i in range(20):
-                        try:
-                            shutil.copy2(src, dst)
-                            break
-                        except PermissionError:
-                            if i == 19:
-                                raise
-                            time.sleep(0.25)
-                    copied += 1
-                except Exception as exc:                   # noqa: BLE001
-                    failed.append("%s (%s)" % (rel, exc))
-        _log(root, "apply: 覆盖 %d 个文件，失败 %d 个 %s"
-             % (copied, len(failed), "; ".join(failed[:3])))
-    except Exception as exc:                               # noqa: BLE001
-        _log(root, "apply: 解压失败 %r" % (exc,))
-        _launch(root)                                      # 别把用户丢在没界面的状态
-        return 2
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-    if failed:
-        _log(root, "apply: 部分文件替换失败，请退出所有实例后重新安装")
+        # 与目标同盘，保证 os.replace 不会降级为跨盘复制。
+        with tempfile.TemporaryDirectory(dir=root, prefix=".utv-update-") as work:
+            tmp = os.path.join(work, "new")
+            with zipfile.ZipFile(zip_path) as zf:
+                zf.extractall(tmp)
+            tops = os.listdir(tmp)
+            base = os.path.join(tmp, tops[0]) if len(tops) == 1 else tmp
+            count = _install_files(base, root, os.path.join(work, "backup"))
+        _log(root, "apply: 已替换 %d 个文件" % count)
+    except Exception as exc:
+        _log(root, "apply: 更新未完成 %r" % (exc,))
         if os.name == "nt":
-            msg = "部分文件未能更新，请关闭所有实例后重新解压安装包。\n" + "\n".join(failed[:3])
+            msg = "更新未完成，请关闭所有实例后再重试。\n%s" % exc
             ctypes.windll.user32.MessageBoxW(0, msg, "UE4toVideo 更新失败", 0x10)
         return 5
     if not _launch(root):

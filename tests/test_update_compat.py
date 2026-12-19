@@ -1,5 +1,7 @@
 """Release compatibility with pre-rename Windows updaters."""
+import hashlib
 import io
+import os
 import json
 from pathlib import Path
 import sys
@@ -13,6 +15,7 @@ sys.path[:0] = [str(ROOT / part) for part in ("app", "src/core", "scripts")]
 import desktop_tk
 import publish_release as publish
 import updater
+import selfclean
 
 
 class UpdateCompatibility(unittest.TestCase):
@@ -68,3 +71,72 @@ class UpdateCompatibility(unittest.TestCase):
                     updater.download("https://example.org/update.zip", str(target))
             self.assertEqual(target.read_bytes(), b"complete")
             self.assertFalse(Path(str(target)+".part").exists())
+
+    def test_locked_legacy_redirects_before_cleaning(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            current = root / selfclean.CURRENT
+            current.write_bytes(b"new")
+            manifest = {"exe_sha256": {selfclean.CURRENT: selfclean._digest(current),
+                                       selfclean.LEGACY: "launcher"}}
+            with patch.object(sys, "frozen", True, create=True), patch.object(
+                    sys, "executable", str(root / selfclean.LEGACY)), patch.object(
+                    selfclean.subprocess, "Popen") as run:
+                with self.assertRaises(SystemExit):
+                    selfclean._recover_upgrade(folder, manifest)
+                self.assertEqual(run.call_args.args[0], [str(current)])
+                current.write_bytes(b"truncated")
+                selfclean._recover_upgrade(folder, manifest)
+                self.assertEqual(run.call_count, 1)
+
+    def test_only_verified_launcher_can_be_recovered(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / "runtime/update"
+            cache.mkdir(parents=True)
+            target = Path(folder) / selfclean.LEGACY
+            target.write_bytes(b"old")
+            with zipfile.ZipFile(cache / "UE4AStoVideo_V5.1_win64.zip", "w") as z:
+                z.writestr("UE4toVideo/" + selfclean.LEGACY, b"launcher")
+            self.assertIsNone(selfclean._cached_launcher(folder, "wrong"))
+            data = selfclean._cached_launcher(folder, hashlib.sha256(b"launcher").hexdigest())
+            replace = os.replace
+            def locked_once(src, dst):
+                if move.call_count == 1:
+                    raise PermissionError("in use")
+                replace(src, dst)
+            with patch.object(os, "replace", side_effect=locked_once) as move, patch("time.sleep"):
+                selfclean._replace_launcher(folder, data)
+            self.assertEqual(move.call_count, 2)
+            self.assertEqual(target.read_bytes(), b"launcher")
+
+    def test_retry_cleanup_on_next_start(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            obsolete = root / "obsolete.py"
+            obsolete.touch()
+            (root/".release.json").write_text(json.dumps({"files":[obsolete.name]}))
+            (root/"manifest.json").write_text(json.dumps({"files":[selfclean.CURRENT]}))
+            with patch.object(os, "remove", side_effect=PermissionError()):
+                selfclean.clean(folder)
+            self.assertTrue(obsolete.exists())
+            self.assertEqual(selfclean.clean(folder), [obsolete.name])
+
+    def test_rollback_after_permanent_lock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            new = root / "stage"
+            new.mkdir()
+            files = [selfclean.LEGACY, selfclean.CURRENT, "manifest.json", "blocked.py"]
+            for name in files:
+                (new/name).write_bytes(b"new")
+                (root/name).write_bytes(b"old")
+            replace = os.replace
+            def locked(src, dst):
+                if Path(dst).name == "blocked.py":
+                    raise PermissionError("in use")
+                replace(src, dst)
+            with patch.object(os, "replace", side_effect=locked), patch("time.sleep"):
+                with self.assertRaises(PermissionError):
+                    updater._install_files(new, folder, root/"backup")
+            for name in files:
+                self.assertEqual((root/name).read_bytes(), b"old")

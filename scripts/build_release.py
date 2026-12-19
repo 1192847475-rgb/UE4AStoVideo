@@ -15,6 +15,7 @@
 """
 import argparse
 import json
+import hashlib
 import os
 import re
 import shutil
@@ -259,6 +260,11 @@ def main(argv):
 
     manifest = {"version": VERSION, "built_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "from": ROOT, "files": copied}
+    if not a.no_exe:
+        manifest["exe_sha256"] = {}
+        for name in (EXE, LEGACY_EXE):
+            with open(os.path.join(dst, name), "rb") as fh:
+                manifest["exe_sha256"][name] = hashlib.sha256(fh.read()).hexdigest()
     with open(os.path.join(dst, MARKER), "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, ensure_ascii=False, indent=2)
     # 随包发布的清单：新版启动时靠它和上次清单做差集，清掉上一版多出来的文件
