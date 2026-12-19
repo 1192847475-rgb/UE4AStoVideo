@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 
@@ -46,6 +47,7 @@ VERSION = read_version()
 MARKER = ".release.json"
 MANIFEST = "manifest.json"      # 随包清单，新版启动时用它做差集清理
 EXE = "UE4toVideo.exe"
+LEGACY_EXE = "UE4AStoVideo.exe"
 GUIDE = "使用说明.md"
 
 # 运行期真正会用到的文件：多一个不铺，少一个就跑不起来
@@ -131,6 +133,7 @@ UE4 Animation Sequence / Montage → MP4 批量导出　开发者：CYEK　适�
 
 ```
 {exe}            主程序
+UE4AStoVideo.exe        旧版更新和快捷方式兼容入口，自动打开主程序
 使用说明.md       本文件
 config/          配置（settings.local.json 是你要填的本机路径）
 assets/          图标（想换图标就替换 icon.ico，重启生效）
@@ -194,6 +197,18 @@ def prepare_dst(dst):
     return kept
 
 
+def build_legacy_launcher(dst):
+    # 系统 .NET Framework 自带编译器，产物仅负责转启动同目录的新版。
+    compiler = os.path.join(os.environ["SystemRoot"], "Microsoft.NET",
+                            "Framework64", "v4.0.30319", "csc.exe")
+    if not os.path.isfile(compiler):
+        raise SystemExit("缺少 .NET Framework 4.x 编译器，无法生成旧版更新入口")
+    subprocess.run([compiler, "/nologo", "/target:winexe", "/optimize+",
+                    "/win32icon:" + os.path.join(ROOT, "assets", "icon.ico"),
+                    "/out:" + os.path.join(dst, LEGACY_EXE),
+                    os.path.join(HERE, "LegacyLauncher.cs")], check=True)
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--dst", default=os.path.join(os.path.dirname(ROOT), "UE4toVideo"))
@@ -225,6 +240,9 @@ def main(argv):
         shutil.copyfile(src_exe, out)
         copied.append(EXE)
         total += os.path.getsize(out)
+        build_legacy_launcher(dst)
+        copied.append(LEGACY_EXE)
+        total += os.path.getsize(os.path.join(dst, LEGACY_EXE))
 
     # 上一版的 settings.local.json 还原回来（重建不该让用户重填路径）
     for rel, blob in kept.items():

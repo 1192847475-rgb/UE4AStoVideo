@@ -3025,7 +3025,7 @@ class App:
             name = (a.get("name") or "").lower()
             if not (a.get("url") or "") or not name.endswith(".zip"):
                 continue
-            score = 1 if "win64" in name else 0
+            score = ("win64" in name, name.startswith("ue4tovideo_"))
             if best is None or score > best[0]:
                 best = (score, a)
         if best:
@@ -3037,12 +3037,12 @@ class App:
         if not tag:
             return None
         base = "https://github.com/%s/releases/download/%s/" % (UPDATE_REPO, tag)
-        # 兼容大小写不同的版本标签
-        names = []
-        for n in ("UE4toVideo_%s_win64.zip" % tag.upper(),
-                  "UE4toVideo_%s_win64.zip" % tag):
-            if n not in names:
-                names.append(n)
+        # API 限流时网页只有标签。优先当前命名，再试历史名称与大小写。
+        names = list(dict.fromkeys(
+            "%s_%s_win64.zip" % (prefix, ver)
+            for prefix in ("UE4toVideo", "UE4AStoVideo")
+            for ver in (tag, tag.upper())
+        ))
         return {"name": names[0], "size": 0, "guess": True,
                 "url": base + names[0], "urls": [base + n for n in names]}
 

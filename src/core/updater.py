@@ -76,6 +76,8 @@ def download(url, dst, on_progress=None, timeout=30.0, ua="UE4toVideo-updater"):
                 if on_progress and now - last >= PROGRESS_GAP:
                     last = now
                     on_progress(done, total)
+        if total and done != total:
+            raise IOError("下载不完整，收到 %d / %d 字节" % (done, total))
         if on_progress:
             on_progress(done, total or done)
         os.replace(tmp, dst)
@@ -130,7 +132,8 @@ def _log(root, line):
 def _launch(root):
     exe = os.path.join(root, EXE_NAME)
     if os.path.isfile(exe):
-        subprocess.Popen([exe], cwd=root, close_fds=True)
+        subprocess.Popen([exe], cwd=root, close_fds=True,
+                         env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
         return True
     # 开发模式（python app/desktop_tk.py）：用同一个解释器把界面拉起来
     script = os.path.join(root, "app", "desktop_tk.py")
@@ -186,6 +189,12 @@ def apply_update(zip_path, root, pid, timeout=180.0):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+    if failed:
+        _log(root, "apply: 部分文件替换失败，请退出所有实例后重新安装")
+        if os.name == "nt":
+            msg = "部分文件未能更新，请关闭所有实例后重新解压安装包。\n" + "\n".join(failed[:3])
+            ctypes.windll.user32.MessageBoxW(0, msg, "UE4toVideo 更新失败", 0x10)
+        return 5
     if not _launch(root):
         _log(root, "apply: 新版启动了但找不到入口，请手动双击 %s" % EXE_NAME)
         return 4
@@ -207,7 +216,8 @@ def spawn_apply(zip_path, root, log_cb=None):
         script = os.path.join(root, "app", "desktop_tk.py")
         cmd = [sys.executable, script, "--apply-update", zip_path, root, str(pid)]
     # DETACHED_PROCESS：主程序退出后它还能继续跑
-    p = subprocess.Popen(cmd, cwd=root, close_fds=True, creationflags=0x00000008)
+    p = subprocess.Popen(cmd, cwd=root, close_fds=True, creationflags=0x00000008,
+                         env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
     if log_cb:
         log_cb("updater pid=%s" % p.pid)
     return p

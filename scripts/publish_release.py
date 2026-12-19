@@ -65,9 +65,22 @@ def gh_token():
         "或者在 Git Credential Manager 里登录同一个账号后再跑本脚本。")
 
 
+def asset_names(version, tag):
+    # v0.4.1 / v0.5.0 在 API 限流时只会猜旧名称，先尝试大写 V。
+    return ("UE4toVideo_%s_%s.zip" % (version, PLATFORM),
+            "UE4AStoVideo_%s_%s.zip" % (tag.upper(), PLATFORM))
+
+
 def make_zip(dst_dir, version, out_dir):
     """打 zip：里面带一层目录名，别人解压不会散落一地"""
-    name = "UE4toVideo_%s_%s.zip" % (version, PLATFORM)
+    name = asset_names(version, version)[0]
+    with open(os.path.join(dst_dir, br.MANIFEST), encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    if manifest.get("version") != version:
+        raise SystemExit("使用版版本号不匹配，请重新打包")
+    for exe in (br.EXE, br.LEGACY_EXE):
+        if exe not in manifest["files"] or not os.path.isfile(os.path.join(dst_dir, exe)):
+            raise SystemExit("使用版缺少更新入口 %s，请重新打包" % exe)
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, name)
     top = os.path.basename(dst_dir.rstrip("\\/"))
@@ -158,6 +171,8 @@ def release_body(version, notes_file):
             "",
             "### 下载与安装",
             "",
+            "两个 ZIP 内容相同。旧名称的附件和程序入口用于兼容旧版自动更新与快捷方式。",
+            "",
             "1. 下载下方 `UE4toVideo_%s_%s.zip`" % (version, PLATFORM),
             "2. 解压到任意目录（比如 `D:\\Tools\\`），不要放在 UE 工程目录里",
             "3. 双击 `UE4toVideo.exe`，首次启动按提示填 `config/settings.local.json`（或点「自动检测 UE」）",
@@ -187,37 +202,42 @@ def upload(owner, repo, version, tag, zip_path, zip_name, notes_file):
     info = api("/repos/%s/%s" % (owner, repo), token, method="GET")
     print("仓库: %s (%s)" % (info.get("full_name"), "private" if info.get("private") else "public"))
 
-    rel = None
-    try:
-        rel = api("/repos/%s/%s/releases/tags/%s" % (owner, repo, tag), token, method="GET")
-        print("该 tag 已有 Release，复用 id=%s" % rel["id"])
-    except SystemExit:
-        rel = None
-
+    names = asset_names(version, tag)
+    if zip_name != names[0]:
+        raise SystemExit("安装包名称不匹配")
+    releases = api("/repos/%s/%s/releases?per_page=100" % (owner, repo), token, method="GET")
+    rel = next((r for r in releases if r["tag_name"] == tag), None)
+    if rel and not rel["draft"]:
+        raise SystemExit("此版本已公开。请先确认版本并将原发布撤回为草稿，再替换附件。")
     if not rel:
         rel = api("/repos/%s/%s/releases" % (owner, repo), token, data={
             "tag_name": tag,
             "name": "UE4toVideo %s" % version,
             "body": release_body(version, notes_file),
-            "draft": False,
+            "draft": True,
             "prerelease": False,
         })
         print("已创建 Release id=%s" % rel["id"])
 
-    # 同名附件先删掉，避免重复上传 422
+    # 仅在草稿中替换同名附件。两个包都上传成功后才对外发布。
     for asset in api("/repos/%s/%s/releases/%s/assets" % (owner, repo, rel["id"]),
                      token, method="GET"):
-        if asset.get("name") == zip_name:
+        if asset.get("name") in names:
             api("/repos/%s/%s/releases/assets/%s" % (owner, repo, asset["id"]),
                 token, method="DELETE")
-            print("删掉同名旧附件 %s" % zip_name)
+            print("删掉同名旧附件 %s" % asset["name"])
 
     with open(zip_path, "rb") as fh:
         blob = fh.read()
-    url = ("https://uploads.github.com/repos/%s/%s/releases/%s/assets?name=%s"
-           % (owner, repo, rel["id"], urllib.parse.quote(zip_name)))
-    api(url, token, raw=blob, ctype="application/zip")
-    print("已上传 %s (%.1f MB)" % (zip_name, len(blob) / 1048576.0))
+    for name in names:
+        url = ("https://uploads.github.com/repos/%s/%s/releases/%s/assets?name=%s"
+               % (owner, repo, rel["id"], urllib.parse.quote(name)))
+        asset = api(url, token, raw=blob, ctype="application/zip")
+        if asset["state"] != "uploaded" or asset["size"] != len(blob):
+            raise SystemExit("附件未完整上传 " + name)
+        print("已上传 %s (%.1f MB)" % (name, len(blob) / 1048576.0))
+    rel = api("/repos/%s/%s/releases/%s" % (owner, repo, rel["id"]), token,
+              method="PATCH", data={"draft": False, "body": release_body(version, notes_file)})
     print("\n发布页: %s" % rel["html_url"])
     print("下载   : %s/releases/latest" % info.get("html_url"))
 
