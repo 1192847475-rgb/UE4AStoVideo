@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import sys
+import time
 
 import procutil
 
@@ -167,6 +168,81 @@ def _wanted(name):
     return bool(name) and name.lower() in {n.lower() for n in EDITOR_NAMES}
 
 
+def _image_path(pid, name):
+    """只用 PROCESS_QUERY_LIMITED_INFORMATION 获取正在运行的编辑器程序路径。"""
+    if os.name != "nt" or not pid:
+        return ""
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    handle = kernel.OpenProcess(0x1000, False, int(pid))
+    if not handle:
+        return ""
+    try:
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buffer))
+        if kernel.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, buffer, ctypes.byref(size)):
+            path = os.path.realpath(buffer.value)  # 还原 Windows 8.3 短路径
+            if os.path.basename(path).casefold() == name.casefold():
+                return path
+    finally:
+        kernel.CloseHandle(wintypes.HANDLE(handle))
+    return ""
+
+
+def _matching_log(project, exe, started):
+    """只读 UE 日志头，核对引擎目录与本次进程启动时间，拒绝历史日志。"""
+    name = os.path.splitext(os.path.basename(project))[0]
+    log = os.path.join(os.path.dirname(project), "Saved", "Logs", name + ".log")
+    try:
+        with open(log, "rb") as fh:
+            header = fh.read(256 * 1024).decode("utf-8-sig", "replace")
+        opened = re.search(r"Log file open,\s*(\d+/\d+/\d+ \d+:\d+:\d+)", header)
+        base = re.search(r"LogInit: Base Directory:\s*([^\r\n]+)", header)
+        if not opened or not base or not started:
+            return None
+        stamp = time.mktime(time.strptime(opened.group(1), "%m/%d/%y %H:%M:%S"))
+        if not -3 <= stamp - float(started) <= 120:
+            return None
+        if not os.path.samefile(base.group(1).strip(), os.path.dirname(exe)):
+            return None
+        match = re.search(r"LogInit: Engine Version:\s*(\d+\.\d+\.\d+)", header)
+        return match.group(1) if match else ""
+    except (OSError, ValueError, OverflowError):
+        return None
+
+
+def _active_project(root, exe, name, started):
+    """定制引擎的工程可能和引擎并列。只检查相邻一级目录，不递归扫描磁盘。"""
+    if not (root and exe and name and started) or re.search(r'[\\/:*?"<>|]', name):
+        return "", ""
+    found = {}
+    for parent in (root, os.path.dirname(root)):
+        if os.path.dirname(parent) == parent:
+            continue
+        folders = [parent]
+        try:
+            with os.scandir(parent) as entries:
+                for entry in entries:
+                    if entry.name.startswith(".") or entry.name.casefold() == "ugit":
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        folders.append(entry.path)
+        except OSError:
+            continue
+        for folder in folders:
+            candidate = os.path.join(folder, name + ".uproject")
+            if not os.path.isfile(candidate):
+                continue
+            version = _matching_log(candidate, exe, started)
+            if version is not None:
+                found[os.path.realpath(candidate)] = version
+    if len(found) > 1:
+        return "", None  # 不允许历史配置替用户决定同名工程
+    return next(iter(found.items())) if found else ("", "")
+
+
 def _process_rows():
     # 即便 CIM 隐藏了管理员进程的路径，Get-Process 通常仍能读取窗口标题。
     names = ",".join("'%s'" % os.path.splitext(n)[0] for n in EDITOR_NAMES)
@@ -186,6 +262,7 @@ Get-Process -Name %s -ErrorAction SilentlyContinue | ForEach-Object {
         $rows[$idNumber]=@{ProcessId=$idNumber;Name=$_.ProcessName+'.exe'}
     }
     try { $rows[$idNumber].Title=$_.MainWindowTitle } catch { }
+    try { $rows[$idNumber].Started=([DateTimeOffset]$_.StartTime).ToUnixTimeSeconds() } catch { }
     try { if (!$rows[$idNumber].ExecutablePath) { $rows[$idNumber].ExecutablePath=$_.Path } } catch { }
 }
 ConvertTo-Json -InputObject @($rows.Values) -Compress -Depth 4
@@ -202,6 +279,8 @@ def list_editors():
         if not _wanted(name):
             continue
         exe = (row.get("ExecutablePath") or "").strip()
+        if not exe:
+            exe = _image_path(row.get("ProcessId"), name)
         root = engine_root_from_exe(exe)
         proj = project_from_cmdline(row.get("CommandLine") or "")
         title = (row.get("Title") or "").strip()
@@ -209,6 +288,12 @@ def list_editors():
         project_name = os.path.splitext(os.path.basename(proj))[0] if proj else ""
         if not project_name and match:
             project_name = match.group(1).strip(" *")
+        version = engine_version(root)
+        ambiguous = False
+        if not proj and project_name:
+            proj, log_version = _active_project(root, exe, project_name, row.get("Started"))
+            ambiguous = log_version is None
+            version = version or log_version or ""
         out.append({
             "pid": row.get("ProcessId"),
             "name": name,
@@ -217,7 +302,8 @@ def list_editors():
             "cmd_exe": _cmd_exe(root, name),
             "project": proj,
             "project_name": project_name,
-            "version": engine_version(root),
+            "ambiguous": ambiguous,
+            "version": version,
         })
     # 有工程路径的排前面（那是真正加载了工程的编辑器，比纯启动器进程有用）
     out.sort(key=lambda x: (not x["project"], x["pid"] or 0))
@@ -232,6 +318,11 @@ def resolve_editor(info, saved):
     same = name and name.casefold() == os.path.splitext(os.path.basename(known))[0].casefold()
     if item.get("project"):
         same = os.path.normcase(item["project"]) == os.path.normcase(known)
+    if not item.get("project") and item.get("engine_root") and saved.get("engine_root"):
+        same = same and os.path.normcase(os.path.realpath(item["engine_root"])) == os.path.normcase(
+            os.path.realpath(saved["engine_root"]))
+    if item.get("ambiguous"):
+        same = False
     reused = []
     if same and not item.get("project") and os.path.isfile(known):
         item["project"] = known

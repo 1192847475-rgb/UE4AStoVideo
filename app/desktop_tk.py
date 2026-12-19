@@ -976,7 +976,7 @@ class App:
         self._tour_mascot_show()
         self._tour_steps = [
             (self.btn_detect, "先连接编辑器",
-             "先打开 UE4 工程，再点自动检测。若进程路径不可读，工具会说明是否沿用了同名工程的配置。"),
+             "打开 UE4 工程后点击自动检测。若仍缺少路径，只需在弹出的窗口中选择对应文件。"),
             (self.btn_load, "导入 AS 与 AM",
              "在 UE 内容浏览器中按住 Ctrl 多选动画序列或蒙太奇，再点这里读取。"),
             (self.tree, "检查渲染队列",
@@ -1342,20 +1342,49 @@ class App:
         self.root.wait_window(dlg)
         return result["pick"]
 
+    def _confirm_editor_paths(self, info):
+        """只让用户补选缺失项。取消或文件不匹配时不写入任何路径。"""
+        if not info.get("engine_root"):
+            exe = filedialog.askopenfilename(
+                parent=self.root, title="请选择当前运行的 " + info["name"],
+                filetypes=[("UE 编辑器", info["name"])])
+            if not exe:
+                return False
+            root = detect_env.engine_root_from_exe(exe)
+            if not root or os.path.basename(exe).casefold() != info["name"].casefold():
+                messagebox.showwarning("编辑器不匹配", "请选择当前引擎 Engine/Binaries/Win64 下的 "
+                                       + info["name"], parent=self.root)
+                return False
+            info.update(engine_root=root, editor_exe=exe, version=detect_env.engine_version(root),
+                        cmd_exe=detect_env._cmd_exe(root, info["name"]))
+        if not info.get("project"):
+            name = info.get("project_name") or ""
+            project = filedialog.askopenfilename(
+                parent=self.root, title="请选择当前打开的工程  " + (name or "UE"),
+                initialdir=os.path.dirname(info["engine_root"]),
+                filetypes=[("UE 工程", "*.uproject")])
+            if not project:
+                return False
+            stem, ext = os.path.splitext(os.path.basename(project))
+            if ext.lower() != ".uproject" or (name and name.casefold() != stem.casefold()):
+                messagebox.showwarning("工程不匹配", "请选择当前编辑器打开的 %s.uproject" % (name or "工程"),
+                                       parent=self.root)
+                return False
+            info.update(project=os.path.normpath(project), project_name=stem)
+        return True
+
     def _apply_env(self, info):
         """把选中的编辑器信息写进 config/settings.local.json，然后重新读一遍配置"""
         try:
             cfg = gui_server.load_cfg()
             saved = cfg.get("ue") or {}
             info = detect_env.resolve_editor(info, saved)
-            if not info.get("engine_root") or not info.get("project"):
-                missing = "、".join(label for key, label in (("engine_root", "引擎"), ("project", "工程"))
-                                  if not info.get(key))
-                message = "已检测到 %s（PID %s），%s路径不可读" % (
-                    info.get("project_name") or info["name"], info["pid"], missing)
-                self.task_hint.configure(text=message, style="Warn.TLabel")
-                self._append_log([message, "已保留原配置。请确认已打开工程，以相同权限运行，或填写 config/settings.local.json。"])
-                self.set_status("已检测到 UE · 待确认路径", "run")
+            if not self._confirm_editor_paths(info):
+                self.task_hint.configure(text="已检测到编辑器，未确认路径。保留原配置。", style="Warn.TLabel")
+                self.set_status("已保留原配置")
+                return
+            if gui_server.STATE.get("running"):
+                self.set_status("渲染中，未切换工程", "run")
                 return
             patch = detect_env.to_patch(info)
             old = saved.get("project_file") or ""

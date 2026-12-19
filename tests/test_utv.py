@@ -4,6 +4,7 @@ import math
 import sys
 import tempfile
 import unittest
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -45,6 +46,68 @@ class ProcessTest(unittest.TestCase):
             self.assertFalse(detect_env.resolve_editor(other, saved)["reused"])
             project.unlink()
             self.assertNotIn("project", detect_env.resolve_editor(editor, saved))
+
+    def test_private_process_with_live_project_log(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "定制引擎"
+            exe = root / "Engine/Binaries/Win64/UE4Editor.exe"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            started = int(time.time()) - 10
+            stamp = time.strftime("%m/%d/%y %H:%M:%S", time.localtime(started))
+            row = dict(self.row, Title="Demo - 虚幻编辑器", Started=started)
+
+            def make_project(name, base):
+                project = Path(folder) / name / "Demo.uproject"
+                logs = project.parent / "Saved/Logs"
+                logs.mkdir(parents=True)
+                project.touch()
+                (logs/"Demo.log").write_text(
+                    "Log file open, %s\nLogInit: Engine Version: 4.26.2-0\n"
+                    "LogInit: Base Directory: %s/\n" % (stamp, base.as_posix()), encoding="utf8")
+                return project
+
+            project = make_project("Game A", exe.parent)
+            make_project("Other Engine", Path(folder))
+            with patch.object(detect_env, "_process_rows", return_value=[row]), \
+                    patch.object(detect_env, "_image_path", return_value=str(exe)):
+                item, = detect_env.list_editors()
+                self.assertEqual(Path(item["project"]), project.resolve())
+                self.assertEqual(item["version"], "4.26.2")
+                self.assertEqual(Path(item["engine_root"]), root)
+                row["Started"] = started + 500
+                self.assertFalse(detect_env.list_editors()[0]["project"])
+                row["Started"] = started
+                make_project("Game B", exe.parent)
+                item, = detect_env.list_editors()
+                self.assertTrue(item["ambiguous"])
+                saved = dict(project_file=str(project), engine_root=str(root))
+                self.assertFalse(detect_env.resolve_editor(item, saved)["project"])
+                row["CommandLine"] = '"%s" -project="%s"' % (exe, project)
+                self.assertEqual(detect_env.list_editors()[0]["project"], str(project))
+
+    def test_no_implicit_switch_to_another_engine(self):
+        with tempfile.TemporaryDirectory() as folder:
+            proj = Path(folder) / "Demo.uproject"
+            proj.touch()
+            item = dict(project_name="Demo", engine_root=str(proj.parent/"different"))
+            saved = dict(project_file=str(proj), engine_root=folder)
+            self.assertFalse(detect_env.resolve_editor(item, saved)["reused"])
+
+    def test_manual_confirmation_cancel_and_mismatch(self):
+        import desktop_tk as desktop
+        from types import SimpleNamespace
+        app = SimpleNamespace(root=None)
+        item = dict(engine_root="D:/UE4", project_name="Demo", project="")
+        with patch.object(desktop.filedialog, "askopenfilename",
+                          side_effect=["", "D:/Other.uproject", "D:/Demo.uproject"]), \
+                patch.object(desktop.messagebox, "showwarning") as warn:
+            self.assertFalse(desktop.App._confirm_editor_paths(app, item))
+            self.assertFalse(desktop.App._confirm_editor_paths(app, item))
+            warn.assert_called_once()
+            self.assertFalse(item["project"])
+            self.assertTrue(desktop.App._confirm_editor_paths(app, item))
+            self.assertEqual(Path(item["project"]).stem, "Demo")
 
     def test_empty_and_query_error_are_distinct(self):
         with patch.object(detect_env, "_run_ps", return_value="[]"):
