@@ -28,6 +28,20 @@
     "anti_aliasing": true
   },
 
+  "camera": {
+    "_note": "背景：backdrop=sky 用引擎预览天空盒作为背景（默认）；persona 用 Persona 预览天空球；on 旧灰背板；off 纯黑。sky_mesh / sky_material 留空用内置天空球，可填 /Game/... 资产路径替换。",
+    "az_offset_deg": -90,
+    "align_preview": true,
+    "fov": 90,
+    "margin": 1.6,
+    "backdrop": "sky",
+    "backdrop_mat": "lit",
+    "bg_gray": 0.07,
+    "backdrop_image": "",
+    "sky_mesh": "",
+    "sky_material": ""
+  },
+
   "output": {
     "dir": "runtime/output",
     "skip_existing": true,

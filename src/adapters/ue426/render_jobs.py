@@ -920,18 +920,8 @@ class Renderer(object):
         except Exception as exc:
             warn("notify_sfx.json write failed: %s" % str(exc)[:100])
 
-    def _spawn_backdrop(self, cam_loc, cam_rot, origin, dist, fov, aspect):
-        """在模型背后放一块自发光背板，模拟 Persona 预览的灰色底。
-
-        为什么要这么绕：SceneCaptureComponent2D 没有 background/clear_color 接口，
-        TextureRenderTarget2D 的 clear_color 只在显式 ClearRenderTarget 时生效，
-        capture_scene 会整帧覆盖。想让背景是灰的，只能在场景里摆东西。
-        板子放在相机→模型的延长线上，尺寸按该距离的视野算，所以换方位角也能盖满。
-        """
-        mode = str(self.cmd.get("backdrop") or "on").lower()
-        if mode in ("off", "none", "0", "false"):
-            return
-        # refit 之后相机位置会变，旧的板要先拆掉，否则会叠成好几块
+    def _drop_backdrop(self):
+        """拆掉上一块背景（背板或天空球）：refit 换机位后要重摆，不能叠两块。"""
         if getattr(self, "backdrop_actor", None) is not None:
             try:
                 self.backdrop_actor.destroy_actor()
@@ -942,6 +932,101 @@ class Renderer(object):
             except ValueError:
                 pass
             self.backdrop_actor = None
+
+    def _spawn_sky(self, cam_loc, origin, dist, mode):
+        """天空盒背景：把引擎自带的天空球罩在相机位置，替代纯色/纯黑背景。
+
+        默认 /Engine/EngineSky/SM_SkySphere（预览用的蓝天白云球，自带材质）；
+        backdrop=persona 或 --sky-mesh/--sky-material 可换成 Persona 预览天空球
+        （/Engine/EditorMeshes/EditorSkySphere + /Engine/EditorMaterials/PersonaSky）。
+        球心放在相机处、半径按取景距离放大，保证相机与角色都在球内，
+        任何机位下背景都是天空而不是黑边。"""
+        self._drop_backdrop()
+        if mode == "persona":
+            mesh_path = str(self.cmd.get("sky_mesh") or "/Engine/EditorMeshes/EditorSkySphere")
+            mat_path = str(self.cmd.get("sky_material") or "/Engine/EditorMaterials/PersonaSky")
+        else:
+            mesh_path = str(self.cmd.get("sky_mesh") or "/Engine/EngineSky/SM_SkySphere")
+            mat_path = str(self.cmd.get("sky_material") or "")
+        try:
+            mesh = unreal.load_asset(mesh_path)
+        except Exception as exc:
+            warn("sky load failed: %s" % str(exc)[:100])
+            mesh = None
+        if mesh is None:
+            warn("sky mesh missing: %s" % mesh_path)
+            return
+        mat = None
+        if mat_path:
+            try:
+                mat = unreal.load_asset(mat_path)
+            except Exception as exc:
+                warn("sky material load failed: %s" % str(exc)[:100])
+            if mat is None:
+                warn("sky material missing: %s" % mat_path)
+        # 天空球原始半径约 4096：相机到模型最远点再留 5000 余量，全程罩得住
+        want = max(float(dist) + 5000.0, 6000.0)
+        scale_v = max(1.0, want / 4096.0)
+        # 球心比相机下沉约 0.35 半径：相机位置在球心上方，朝下看时看到的是天空球上半部，
+        # 地平线被压到画面下部（上半蓝天白云、下部地平线亮雾），不会整幅都是白雾或纯黑
+        lift = 4096.0 * scale_v * float(self.cmd.get("sky_drop", 0.35))
+        sky_loc = unreal.Vector(cam_loc.x, cam_loc.y, cam_loc.z - lift)
+        try:
+            actor = self.spawn(unreal.StaticMeshActor, sky_loc, unreal.Rotator(0, 0, 0))
+            comp = actor.get_editor_property("static_mesh_component")
+            comp.set_static_mesh(mesh)
+            if mat is not None:
+                try:
+                    comp.set_material(0, mat)
+                except Exception as exc:
+                    warn("sky material apply failed: %s" % str(exc)[:100])
+            # 只当背景：不投影、不参与间接光/距离场，避免把角色压暗或留影子
+            for prop, val in (("cast_shadow", False),
+                              ("affect_dynamic_indirect_lighting", False),
+                              ("affect_distance_field_lighting", False),
+                              ("cast_static_shadow", False)):
+                try:
+                    comp.set_editor_property(prop, val)
+                except Exception:
+                    pass
+            scale = unreal.Vector(scale_v, scale_v, scale_v)
+            scaled = False
+            last_err = None
+            for setter in (lambda: actor.set_actor_scale3d(scale),
+                           lambda: comp.set_world_scale3d(scale),
+                           lambda: comp.set_relative_scale3d(scale)):
+                try:
+                    setter()
+                    scaled = True
+                    break
+                except Exception as exc:
+                    last_err = exc
+            if not scaled:
+                warn("sky scale failed: %s" % str(last_err)[:100])
+            self.backdrop_actor = actor
+            log("sky backdrop: mesh=%s mat=%s scale=%.2f (r=%.0f) drop=%.0f cam=(%.0f,%.0f,%.0f) dist=%.0f%s"
+                % (mesh_path, mat_path or "builtin", scale_v, 4096.0 * scale_v, lift,
+                   cam_loc.x, cam_loc.y, cam_loc.z, float(dist), "" if scaled else " (SCALE FAILED)"))
+        except Exception as exc:
+            warn("sky backdrop spawn failed: %s" % str(exc)[:140])
+
+    def _spawn_backdrop(self, cam_loc, cam_rot, origin, dist, fov, aspect):
+        """背景：默认 sky 天空盒（预览天空球）；on/e 旧灰背板；off 纯黑。
+
+        为什么要摆东西：SceneCaptureComponent2D 没有 background/clear_color 接口，
+        TextureRenderTarget2D 的 clear_color 只在显式 ClearRenderTarget 时生效，
+        capture_scene 会整帧覆盖。所以背景只能靠场景里的对象：天空球或背板。
+        板子放在相机→模型的延长线上，尺寸按该距离的视野算，所以换方位角也能盖满。
+        """
+        mode = str(self.cmd.get("backdrop") or "sky").lower()
+        if mode in ("off", "none", "0", "false"):
+            self._drop_backdrop()
+            return
+        if mode in ("sky", "skybox", "persona", "persona_sky"):
+            self._spawn_sky(cam_loc, origin, dist, mode)
+            return
+        # refit 之后相机位置会变，旧的板要先拆掉，否则会叠成好几块
+        self._drop_backdrop()
         try:
             mesh = unreal.load_asset("/Engine/BasicShapes/Cube.Cube")
             lit = str(self.cmd.get("backdrop_mat") or "lit").lower() not in (
@@ -1069,47 +1154,43 @@ class Renderer(object):
             warn("backdrop spawn failed: %s" % str(exc)[:140])
 
     def _try_enable_taa(self, cap):
-        """一次性写后处理：TAA 抗锯齿 + 固定曝光。
+        """写后处理：固定曝光（锁定直方图曝光上下限）。
 
         为什么要固定曝光：SceneCapture 默认走自动/直方图曝光，会把整帧平均亮度
-        往中灰拉。背景一亮（背板），整体曝光就被压低，7 lux 直射光照下的角色
+        往中灰拉。背景一亮（天空盒/背板），整体曝光就被压低，7 lux 直射光照下的角色
         直接压成纯黑剪影 —— 这也是"和 Persona 预览不一致"的主因之一。
 
-        只写需要的字段，其余 override 保持 false（整块写后处理曾导致全黑）。
+        实测本引擎 4.26 的 PostProcessSettings 没有抗锯齿属性（SceneCapture 也没有
+        anti_aliasing_method），因此这里只写曝光，其余 override 保持 false。
+        早先 aa 枚举写错（AAM_TAA 不存在）会让整块后处理一起失败、曝光锁从未生效，
+        现在曝光设置独立执行，不再受 AA 影响。
         """
-        aa_on = True
-        mode = str(self.cmd.get("aa_method") or "taa").lower()
-        if mode in ("none", "off", "0", "false"):
-            aa_on = False
         exp_mode = str(self.cmd.get("exposure_mode") or "manual").lower()
         manual = exp_mode not in ("auto", "off", "0", "false")
         ev = num(self.cmd, "exposure_ev", 0.0)
         lock = num(self.cmd, "exposure_lock", 1.0)
+        if not manual:
+            log("post: exposure=auto (按引擎默认曝光)")
+            return False
         try:
             pps = cap.get_editor_property("post_process_settings")
-            if aa_on:
-                pps.set_editor_property("anti_aliasing_method",
-                                        unreal.AntiAliasingMethod.AAM_TAA)
-            if manual:
-                # 4.26 的 SceneCapture 上 AEM_MANUAL + bias 实测无效（EV 0/4/8
-                # 输出完全一样），真正能锁住曝光的是把直方图曝光的上下限设成同一值。
-                pps.set_editor_property("override_auto_exposure_method", True)
-                pps.set_editor_property("auto_exposure_method",
-                                        unreal.AutoExposureMethod.AEM_HISTOGRAM)
-                pps.set_editor_property("override_auto_exposure_min_brightness", True)
-                pps.set_editor_property("auto_exposure_min_brightness", lock)
-                pps.set_editor_property("override_auto_exposure_max_brightness", True)
-                pps.set_editor_property("auto_exposure_max_brightness", lock)
-                pps.set_editor_property("override_auto_exposure_bias", True)
-                pps.set_editor_property("auto_exposure_bias", ev)
+            # 4.26 的 SceneCapture 上 AEM_MANUAL + bias 实测无效（EV 0/4/8
+            # 输出完全一样），真正能锁住曝光的是把直方图曝光的上下限设成同一值。
+            pps.set_editor_property("override_auto_exposure_method", True)
+            pps.set_editor_property("auto_exposure_method",
+                                    unreal.AutoExposureMethod.AEM_HISTOGRAM)
+            pps.set_editor_property("override_auto_exposure_min_brightness", True)
+            pps.set_editor_property("auto_exposure_min_brightness", lock)
+            pps.set_editor_property("override_auto_exposure_max_brightness", True)
+            pps.set_editor_property("auto_exposure_max_brightness", lock)
+            pps.set_editor_property("override_auto_exposure_bias", True)
+            pps.set_editor_property("auto_exposure_bias", ev)
             cap.set_editor_property("post_process_settings", pps)
-            log("post: aa=%s exposure=%s EV=%.2f"
-                % ("taa" if aa_on else "off", "manual" if manual else "auto", ev))
+            log("post: exposure=manual EV=%.2f lock=%.2f" % (ev, lock))
             return True
         except Exception as exc:
-            warn("后处理设置失败: %s" % str(exc)[:140])
+            warn("后处理曝光设置失败: %s" % str(exc)[:140])
             return False
-
     def cleanup(self):
         for a in list(self.actors)[::-1]:
             try:

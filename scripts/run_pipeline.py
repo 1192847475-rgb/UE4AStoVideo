@@ -33,7 +33,17 @@ import procutil  # noqa: E402
 import mp4_encoder  # noqa: E402
 import notify_audio  # noqa: E402
 import clip_layout  # noqa: E402
+import cyek_sidecar  # noqa: E402
 from launcher import script_cmd  # noqa: E402
+try:
+    from version import APP_VERSION  # noqa: E402
+except Exception:
+    # 使用版目录里没有 version.py 时退回 manifest.json 的版本号
+    try:
+        with open(os.path.join(ROOT, "manifest.json"), encoding="utf-8") as _mf:
+            APP_VERSION = str(json.load(_mf).get("version") or "")
+    except Exception:
+        APP_VERSION = ""
 
 
 def load_cfg():
@@ -127,7 +137,8 @@ def encode_task(t, frames_root, out_dir, cfg_raw, fps=None):
 
     # 通知层音效：按帧目录里的 notify_sfx.json 从 Wwise 工程找音频、混成音轨；
     # 重复渲染时通知清单跟着复制到每段，音轨总长对齐成片总时长（黑屏段自然静音）
-    sfx_plan = clip_layout.expand_sfx_plan(notify_audio.load_plan(frames), plan)
+    source_plan = notify_audio.load_plan(frames)
+    sfx_plan = clip_layout.expand_sfx_plan(source_plan, plan)
     mix_wav, ainfo = None, {}
     try:
         mix_wav, ainfo = notify_audio.build_audio_mix(frames, cfg_raw, ff, plan=sfx_plan)
@@ -147,7 +158,14 @@ def encode_task(t, frames_root, out_dir, cfg_raw, fps=None):
             os.remove(mix_wav)  # 已封进 mp4，中间文件不留在帧目录里
         except Exception:
             pass
-    return name, mp4_encoder.probe(target, fp), ""
+    info = mp4_encoder.probe(target, fp)
+    # CYEK Studio 联动：成片旁原子写入同名 .utv.json（CYEK-UTV 1.0）
+    try:
+        sidecar = cyek_sidecar.publish(target, info, plan, source_plan, APP_VERSION)
+        print("  ✎ 联动清单: %s" % os.path.basename(sidecar))
+    except Exception as exc:
+        print("  ! MP4 已保留，CYEK 动画清单未更新: %s" % str(exc)[:180])
+    return name, info, ""
 
 
 def report(name, info, err, want):
@@ -352,12 +370,18 @@ def main():
     # 背景：Persona 预览是灰底，所以默认开一块"受光灰板"，不走自发光（会压曝光）
     cam = cfg_raw.get("camera") or {}
     cmd.extend([
-        "--backdrop", str(cam.get("backdrop") or "on"),
+        "--backdrop", str(cam.get("backdrop") or "sky"),
         "--backdrop-mat", str(cam.get("backdrop_mat") or "lit"),
         "--bg-gray", "%g" % float(cam.get("bg_gray", 0.07)),
     ])
     if cam.get("backdrop_image"):
         cmd.extend(["--backdrop-image", str(cam["backdrop_image"])])
+    if cam.get("sky_mesh"):
+        cmd.extend(["--sky-mesh", str(cam["sky_mesh"])])
+    if cam.get("sky_material"):
+        cmd.extend(["--sky-material", str(cam["sky_material"])])
+    if cam.get("sky_drop") is not None:
+        cmd.extend(["--sky-drop", "%g" % float(cam["sky_drop"])])
     # 灯光参数在 settings.local.json 的 light 段：对齐 Persona 预览时按需微调
     lt = cfg_raw.get("light") or {}
     if lt:

@@ -227,8 +227,14 @@ def main():
                     help="背景灰度（直接写 8bit，0.29 ≈ #4a4a4a，接近 Persona 预览底色）")
     ap.add_argument("--aa", default="taa", choices=["taa", "none"],
                     help="抗锯齿：taa 与 Persona 预览一致，none 关闭")
-    ap.add_argument("--backdrop", default="on", choices=["on", "off"],
-                    help="背板：on 加一块背景（纯色或贴图），off 关闭（背景为纯黑）")
+    ap.add_argument("--backdrop", default="sky", choices=["sky", "persona", "on", "off"],
+                    help="背景：sky 天空盒（默认，引擎预览天空球），persona Persona 预览天空球，on 旧灰背板，off 纯黑")
+    ap.add_argument("--sky-mesh", dest="sky_mesh", default="",
+                    help="天空球 StaticMesh 资产路径（留空用引擎默认 /Engine/EngineSky/SM_SkySphere）")
+    ap.add_argument("--sky-material", dest="sky_material", default="",
+                    help="天空球材质路径（留空用网格自带材质；persona 模式默认 PersonaSky）")
+    ap.add_argument("--sky-drop", dest="sky_drop", type=float, default=0.35,
+                    help="天空球球心相对相机的下沉量（按球半径比例，把地平线压到画面下部）")
     ap.add_argument("--backdrop-mat", dest="backdrop_mat", default="lit",
                     choices=["lit", "emissive"],
                     help="背板材质：lit 受光（默认，曝光与角色一致），emissive 自发光")
@@ -301,6 +307,9 @@ def main():
         "backdrop": a.backdrop,
         "backdrop_image": a.backdrop_image,
         "backdrop_mat": a.backdrop_mat,
+        "sky_mesh": a.sky_mesh,
+        "sky_material": a.sky_material,
+        "sky_drop": a.sky_drop,
     }
     if a.dry_run:
         print("\n[dry-run] command.json:")

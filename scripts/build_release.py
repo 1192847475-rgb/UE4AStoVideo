@@ -64,6 +64,8 @@ FILES = (
     "src/core/mp4_encoder.py",        # ffmpeg 编码
     "src/core/notify_audio.py",       # 通知层音效：Wwise 解析 + 混音轨
     "src/core/clip_layout.py",        # 重复次数 + 每段末尾黑屏补到 0.5s 刻度
+    "src/core/cyek_sidecar.py",       # CYEK Studio 联动清单（.utv.json）
+    "src/core/version.py",            # 版本号（联动清单 app_version / 更新检查）
     "src/core/procutil.py",           # 隐藏子进程黑窗
     "src/adapters/ue426/render_jobs.py",  # 编辑器内逐帧渲染
     "src/adapters/ue426/local_bridge.py",  # 旧引擎手动桥接
@@ -117,6 +119,22 @@ UE4 Animation Sequence / Montage → MP4 批量导出　开发者：CYEK　适�
 - `audio.enabled` 可整体开关音效，`audio.gain_db` 调整体音量，`audio.prefer`
   可选 `play_event`（1P，默认）或 `play_event_3p`。
 
+### 背景（天空盒）
+
+- 成片背景默认使用引擎预览天空盒（天空球），不再是纯黑或灰背板，可在
+  `config/settings.local.json` 的 `camera.backdrop` 切换：`sky` 天空盒（默认）、
+  `persona` Persona 预览天球、`on` 旧灰背板、`off` 纯黑。
+- `camera.sky_mesh` / `camera.sky_material` 留空用引擎内置天空球，可填 `/Game/...`
+  或 `/Engine/...` 资产路径替换；`camera.sky_drop`（默认 0.35）控制天空球下沉量。
+
+### CYEK Studio 联动清单（.utv.json）
+
+- 每出一条成片，就在 MP4 旁原子写入同名 `.utv.json`（协议 `CYEK-UTV 1.0`）：
+  视频文件名与 SHA-256、帧率、动画帧数、补黑帧数、重复次数、每遍的通知事件
+  （`event` / `event3p` / `action` / `bank` / `is_3d` 与相对动画第一帧的 `time_seconds`）。
+- 清单只含通知元数据不含音频；帧率需为 24 / 30 / 60 整数帧率。没有通知时
+  `notifications_available=false`、`events` 为空；清单写入失败不影响成片。
+
 ### 重复次数与黑屏补齐
 
 - 任务列表「帧数」和「Mesh」之间新增「重复」列，默认 `1`，点数字后的 `▾` 可选 `1~5` 次：
@@ -153,6 +171,8 @@ runtime/         临时帧与日志，自动生成，可以随时删
 - **渲出来是灰模**：该角色 Mesh 的材质槽本身是空的（资产问题）。
 - **成片没有声音**：检查 `config/settings.local.json` 的 `audio.wwise_project_dir`
   是否指向 Wwise 工程目录，且动画本身带声音通知（REDSoundAnimNotify 等）。
+- **背景想换样式**：改 `camera.backdrop`：`sky` 天空盒（默认）、`persona` Persona 天球、`on` 旧灰背板、`off` 纯黑。
+- **看不到 .utv.json**：检查渲染日志是否有「CYEK 动画清单未更新」；成片与同名但非本协议的 .utv.json 并存时会保留原文件不覆盖。
 - **想换机位预设**：改 `config/camera_presets.json`，重启工具生效。
 
 版本 {version} · 生成时间 {date}

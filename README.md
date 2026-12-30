@@ -1,4 +1,4 @@
-# UE4toVideo（UTV） · v5.1
+# UE4toVideo（UTV） · v5.2
 
 把 UE 的 **Animation Sequence（AS）** 与 **Anim Montage（AM）** 批量导出成 MP4（带通知层粒子特效，可选混入通知层音效；支持重复次数与每段黑屏补齐到 0.5s 刻度），用于 Reaper 里做音效设计与时间轴对齐。
 单文件绿色版：双击 `UE4toVideo.exe` 即用，原生窗口，不弹浏览器。
@@ -7,7 +7,7 @@
 
 **[➜ 下载最新版](https://github.com/1192847475-rgb/UE4AStoVideo/releases/latest)**
 
-取得 v5.1 本地包或已发布版本的 zip 后，解压到任意目录，双击 `UE4toVideo.exe`。
+取得 v5.2 本地包或已发布版本的 zip 后，解压到任意目录，双击 `UE4toVideo.exe`。
 首次启动点右上角 **「自动检测 UE」**——它会读取正在运行的编辑器进程，把引擎、工程、ffmpeg 路径一次填好；
 读不到再按提示手动补（见「首次使用」）。发布新版本后，点标题栏的「检查更新」即可升级。
 
@@ -17,9 +17,9 @@
 | | |
 |---|---|
 | **开发者** | CYEK |
-| **当前版本** | v5.1 |
+| **当前版本** | v5.2 |
 | **适配引擎** | UE 4.26 / 4.27，4.20–4.25 实验适配（详见下方说明） |
-| **输出规格** | 1280×720 或 1920×1080 / 24、30（默认）或 60 FPS / H.264 / yuv420p / CRF 18 / 可选 AAC 48k 立体声音轨（通知层音效）/ 重复 1~5 次 + 每段黑屏补齐到 0.5s 刻度 |
+| **输出规格** | 1280×720 或 1920×1080 / 24、30（默认）或 60 FPS / H.264 / yuv420p / CRF 18 / 可选 AAC 48k 立体声音轨（通知层音效）/ 重复 1~5 次 + 每段黑屏补齐到 0.5s 刻度 / 背景默认引擎预览天空盒 / 成片旁附 `.utv.json` CYEK Studio 联动清单 |
 | **渲染路线** | SceneCapture2D 逐帧确定性渲染 + FFmpeg 编码（不依赖 MRV/MRQ，不创建关卡资产） |
 
 ## 版本日历
@@ -36,6 +36,7 @@
 | **V0.4.1** | **2026-12-11** | **应用内自动更新（下载进度 + 自动重启 + 清理旧版）、自动检测 UE、更新公告加封面图、界面底部项目主页链接、修复「读取选中 AS」误报编辑器未打开** |
 | **V0.5.0** | **2026-12-17** | **通知层渲染（重大更新）：AS / AM 预览里通知触发的粒子特效与音效随成片一起输出；粒子按动画时间轴校准；Wwise 声音通知解析并混入 AAC 音轨；任务列表新增「重复」列（1~5 次）与每段黑屏补齐到 0.5s 刻度（24/30/60 自适应）** |
 | **v5.1** | **2026-12-19** | **双栏渲染工作区、机位俯视图、骨架查询缓存、旧版 Python 和本地桥接适配** |
+| **v5.2** | **2026-12-30** | **CYEK Studio 联动清单（.utv.json，CYEK-UTV 1.0）、背景改用引擎预览天空盒（不再是纯黑/灰背板）、AS / AM 通知层粒子与音效复测确认** |
 
 ## UE4 版本与连接方式
 
@@ -119,6 +120,21 @@
 - 统一子进程封装（`src/core/procutil.py`），不弹黑窗。
 - 双击启动时窗口会主动置顶，不再出现「点了没反应」。
 
+### 8. 背景天空盒（v5.2）
+
+- 成片背景默认使用引擎自带的预览天空球（`/Engine/EngineSky/SM_SkySphere`，蓝天白云），不再是纯黑或旧灰背板。
+- 背景模式由 `config/settings.local.json` 的 `camera.backdrop` 控制：`sky` 天空盒（默认）、`persona` Persona 预览天球（`EditorSkySphere + PersonaSky`）、`on` 旧受光灰背板、`off` 纯黑。
+- 天空球随相机取景距离自动放大（球心在相机处、球半径覆盖模型），并把球心下沉约 0.35 半径压低地平线，俯视机位下背景也能看到天空与云层；换机位（refit）时自动重摆，不露黑边。
+- 可用 `camera.sky_mesh` / `camera.sky_material` 换成工程内或其他天空资产，`camera.sky_drop`（默认 `0.35`）调地平线高低。
+
+### 9. CYEK Studio 联动清单 .utv.json（v5.2）
+
+- 每出一条成片，编码完成后在 MP4 旁原子写入同名 `.utv.json`（协议 `CYEK-UTV 1.0`），供 CYEK Studio（DAW）读取分段与通知标记，不用手动填时间。
+- 字段：`protocol` / `protocol_version`（`1.0`）、`app_version`、`animation`（视频主名）、`video`（MP4 文件名）、`video_sha256`（成片 SHA-256）、`fps`、`animation_frames`（单遍动画帧数）、`padding_frames`（每遍补黑帧数）、`repeat`、`total_frames`、`notifications_available`、`events`。
+- `events` 只记录单遍源动画的通知（重复段由 DAW 按时长展开）：`time_seconds` 为相对动画第一帧的秒数（`0 ≤ t < animation_frames / fps`），并按需带 `event` / `event3p` / `action` / `bank` / `is_3d`；没有 `event`/`event3p`/`action` 的空通知不写入。
+- 没有通知来源（帧目录无 `notify_sfx.json`）时 `notifications_available=false`、`events` 为空，其余字段照常写。
+- 清单写入失败（同名文件不是 CYEK-UTV 1.0、或已属于别的视频）不会影响成片：MP4 保留，日志提示「MP4 已保留，CYEK 动画清单未更新」。
+
 ## 开发库 / 使用库分离
 
 本仓库是**开发库**（源码 + 测试用例 + 诊断脚本 + 打包脚本 + git 历史）。
@@ -137,7 +153,7 @@ python scripts\build_exe.py       :: 1. 打包 exe（必须用带 tkinter 的解
 python scripts\build_release.py   :: 2. 生成使用库，默认输出到 ..\UE4toVideo
 ```
 
-- 使用库内容固定清单（共 20 个文件）：exe + 4 个 scripts + 8 个 `src/core` + 2 个 ue426 + 3 个 config + `assets/icon.ico` + `使用说明.md`，
+- 使用库内容固定清单（`FILES` 共 22 个文件）：4 个 scripts + 10 个 `src/core` + 3 个 ue426 + 3 个 config + 2 个 assets，另加 `UE4toVideo.exe`、兼容入口 `UE4AStoVideo.exe` 与 `使用说明.md`，
   清单写在 `scripts/build_release.py` 的 `FILES` 里，加新脚本要同步（`updater.py` / `selfclean.py` / `detect_env.py` 都是必须的，缺了更新或清理会失效）。
 - 使用库根目录会写 `.release.json` 标记和 `manifest.json` 清单；重建时只清空带标记的目录，`--dst` 打错不会删到别的文件。
 - 重建时会先把 `config/settings.local.json` 读进内存、拷完再写回，**升级不用重填路径**。
@@ -205,7 +221,8 @@ scripts/build_exe.py     打包 exe（必须用带 tkinter 的解释器），打
 scripts/build_release.py 生成使用库目录（只含运行必需文件）
 scripts/publish_release.py 打 zip 并发布到 GitHub Releases
 scripts/make_icon.py     从源图生成多尺寸图标
-src/core/version.py      版本号唯一真源（界面、打包、zip 名、tag 都读它）
+src/core/version.py      版本号唯一真源（界面、打包、zip 名、tag、联动清单都读它）
+src/core/cyek_sidecar.py CYEK Studio 联动清单（.utv.json / CYEK-UTV 1.0）生成与原子写入
 src/core/update_check.py 检查更新（API → releases/latest 网页兜底）
 src/core/updater.py      应用内下载、校验、替换、重启
 src/core/detect_env.py   从运行中的进程识别引擎/工程/ffmpeg
@@ -235,7 +252,7 @@ runtime/                 临时帧、缩略图池、日志、下载缓存（整�
 |---|---|
 | `python scripts/build_exe.py` | 打包 exe |
 | `python scripts/build_release.py` | 生成使用版目录 |
-| `python scripts/publish_release.py` | 只生成 `dist_release\UE4toVideo_v5.1_win64.zip` |
+| `python scripts/publish_release.py` | 只生成 `dist_release\UE4toVideo_v5.2_win64.zip` |
 | `python scripts/publish_release.py --upload` | 打 tag、建 Release、上传附件（同名附件会先删再传） |
 
 - 版本号只有一处真源：`src/core/version.py` 的 `APP_VERSION`，界面、exe、zip 名、tag、公告全部读它。
@@ -277,6 +294,28 @@ runtime/                 临时帧、缩略图池、日志、下载缓存（整�
 - `gain_db`：整体增益（dB），各音频自身在 Wwise 里配置的 `VolumeOffset` 也会一并应用。
 - `enabled`：设 `false` 直接关掉音效混入。
 
+### 背景与联动清单（`camera` 段）
+
+```json
+"camera": {
+  "az_offset_deg": -90,
+  "align_preview": true,
+  "fov": 90,
+  "margin": 1.6,
+  "backdrop": "sky",
+  "backdrop_mat": "lit",
+  "bg_gray": 0.07,
+  "backdrop_image": "",
+  "sky_mesh": "",
+  "sky_material": ""
+}
+```
+
+- `backdrop`：`sky` 天空盒（默认） / `persona` Persona 预览天球 / `on` 旧灰背板（可用 `backdrop_mat`、`bg_gray`、`backdrop_image` 调） / `off` 纯黑。
+- `sky_mesh` / `sky_material`：留空用引擎默认天空球（`/Engine/EngineSky/SM_SkySphere` 自带材质）；可填 `/Game/...` 或 `/Engine/...` 资产路径替换。
+- `sky_drop`：可选，天空球相对相机下沉的半径比例，默认 `0.35`；越小地平线越高、天空占比越大，`0` 时球心与相机齐平。
+- `.utv.json` 联动清单无需配置，出片即写在 MP4 旁；`audio` 关闭时清单仍会写，`notifications_available` 取帧目录 `notify_sfx.json` 是否存在。
+
 ## 红线（不可协商）
 
 1. 不修改目标 UE 工程的任何文件，不产生任何未跟踪文件
@@ -295,6 +334,8 @@ runtime/                 临时帧、缩略图池、日志、下载缓存（整�
 - 自动更新要求当前版本 ≥ V0.4.1（更早的版本只会打开下载页）。
 - 通知层音效依赖本机 Wwise 工程与 `Originals` 里的原始 WAV；没配或路径不对会自动退回无声视频（日志会说明原因）。`REDSoundAnimNotify_Voice` 只有语音动作名（如 `Climb` / `Land`）没有 Wwise 事件名，暂不发声；Stop 类事件忽略。
 - 通知层粒子由引擎通知触发，依赖资产本身配置的粒子资源；引擎的原始 notify 状态（`REDSoundAnimNotifyState` 这类空状态）没有可播放数据，不处理。
+- `.utv.json` 联动清单只记录通知事件元数据，不含音频；要求整数帧率（24 / 30 / 60），单份清单上限 8 MiB、每遍最多 10000 条通知；成片旁已有同名但非 CYEK-UTV 1.0 的文件时保留原文件不覆盖。
+- 天空盒背景使用引擎内置天空球，若工程或引擎裁剪了 `/Engine/EngineSky/SM_SkySphere` 等资源，会回退到旧灰背板并在日志打印 `sky mesh missing`。
 
 ## 排查
 
@@ -308,6 +349,6 @@ runtime/                 临时帧、缩略图池、日志、下载缓存（整�
 
 调试期间产生的临时脚本、抓图、探针一律放 `runtime/`（已被忽略）或 `scripts/probe_*.py`（已加入忽略规则），**功能验证完即删**，不留在仓库里。
 
-## v5.1 回归测试
+## v5.2 回归测试
 
-外部 Python 3 执行 `python -m unittest discover -s tests -v`。编辑器附带的 Python 2.7 或 3.7 可单独执行 `python tests/test_editor.py`，通过模拟接口验证资产解析、世界清理与桥接，不会改动 UE 工程。实机测试仍需按引擎逐版验证。
+用带 tkinter 的 Python 3.11 执行 `python -m unittest tests.test_desktop tests.test_editor tests.test_update_compat tests.test_utv tests.test_sidecar`（33 项全部通过）。`tests/test_sidecar.py` 覆盖 `.utv.json` 的字段、事件过滤、帧率/帧数校验与原子写入；实机渲染验证见 `runtime/` 日志与成片旁的 `.utv.json`。编辑器附带的 Python 2.7 或 3.7 可单独执行 `python tests/test_editor.py`，通过模拟接口验证资产解析、世界清理与桥接，不会改动 UE 工程。实机测试仍需按引擎逐版验证。

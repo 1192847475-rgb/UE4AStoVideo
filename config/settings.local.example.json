@@ -35,10 +35,13 @@
     "align_preview": true,
     "fov": 90,
     "margin": 1.6,
-    "backdrop": "on",
+    "backdrop": "sky",
+    "_backdrop_note": "sky 天空盒背景（默认，与预览一致的天空球，不再是纯黑）；persona Persona 预览天空球；on 旧灰背板；off 纯黑",
     "backdrop_mat": "lit",
     "bg_gray": 0.07,
-    "backdrop_image": ""
+    "backdrop_image": "",
+    "sky_mesh": "",
+    "sky_material": ""
   },
 
   "light": {

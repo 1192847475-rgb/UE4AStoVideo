@@ -177,5 +177,5 @@ class GeometryTest(unittest.TestCase):
     def test_identity(self):
         self.assertEqual(version.APP_NAME, "UE4toVideo")
         self.assertEqual(updater.EXE_NAME, version.APP_NAME+".exe")
-        self.assertEqual(version.APP_VERSION, "v5.1")
+        self.assertEqual(version.APP_VERSION, "v5.2")
         self.assertTrue((ROOT / "assets/utv.jpeg").is_file())
